@@ -72,6 +72,68 @@ function isPublicDistributionItem(item) {
   return type === "distribution" || type.indexOf("配布") >= 0;
 }
 
+function handleGetArchiveMonths(input) {
+  var req = input || {};
+  var cacheKey = "notice_archive_months_v1";
+  var cached = cacheGetJson(cacheKey);
+
+  if (!cached || !Array.isArray(cached)) {
+    var sheet = getSheetOrThrow(APP_CONFIG.spreadsheets.notice, APP_CONFIG.sheets.noticeItems);
+    var values = sheet.getDataRange().getDisplayValues();
+    if (values.length <= 1) return [];
+
+    var headers = buildHeaderIndexMap(values[0]);
+    var dateCol = headers["ymd"] !== undefined ? headers["ymd"] : headers["date"];
+    var typeCol = headers["type"];
+    if (dateCol === undefined) return [];
+
+    var monthsByValue = {};
+    for (var i = 1; i < values.length; i++) {
+      var norm = normalizeDateForNotice(values[i][dateCol]);
+      if (!/^\d{4}\/\d{2}\/\d{2}$/.test(norm)) continue;
+
+      var ym = norm.slice(0, 7).replace("/", "-");
+      var isPublic = isPublicDistributionItem({
+        type: typeCol === undefined ? "" : values[i][typeCol]
+      });
+
+      if (!monthsByValue[ym]) {
+        monthsByValue[ym] = isPublic;
+      } else if (isPublic) {
+        monthsByValue[ym] = true;
+      }
+    }
+
+    cached = Object.keys(monthsByValue).map(function (ym) {
+      return {
+        ym: ym,
+        isPublic: monthsByValue[ym]
+      };
+    });
+    cachePutJson(cacheKey, cached, 180);
+  }
+
+  var member = req.userId ? handleMemberCheckCached({
+    userId: req.userId,
+    displayName: req.displayName || "",
+    pictureUrl: req.pictureUrl || ""
+  }) : null;
+  var canViewNotice = !!(
+    member &&
+    member.isRegistered === true &&
+    member.status === "ok" &&
+    member.canViewNotice === true
+  );
+
+  return cached.filter(function (month) {
+    return canViewNotice || month.isPublic === true;
+  }).map(function (month) {
+    return month.ym;
+  }).sort(function (a, b) {
+    return a < b ? 1 : -1;
+  });
+}
+
 function handleNoticeBootstrap(input) {
   var req = input || {};
   var ym = String(req.ym || "").trim();
@@ -95,7 +157,12 @@ function handleNoticeBootstrap(input) {
   return {
     ym: ym,
     member: member,
-    items: items
+    items: items,
+    availableMonths: handleGetArchiveMonths({
+      userId: req.userId || "",
+      displayName: req.displayName || "",
+      pictureUrl: req.pictureUrl || ""
+    })
   };
 }
 

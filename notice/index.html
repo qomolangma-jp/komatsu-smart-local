@@ -288,15 +288,22 @@
 		}
 
 		function registerArchiveMonth(ym) {
-			if (!ym || !/^\d{4}-\d{2}$/.test(ym)) return;
-			const nextMonths = Array.from(new Set([...(state.availableArchiveMonths || []), ym]));
+			registerArchiveMonths([ym]);
+		}
+
+		function registerArchiveMonths(months) {
+			const validMonths = (Array.isArray(months) ? months : [])
+				.map((value) => String(value || '').trim())
+				.filter((ym) => /^\d{4}-\d{2}$/.test(ym));
+			const nextMonths = Array.from(new Set([...(state.availableArchiveMonths || []), ...validMonths]));
 			state.availableArchiveMonths = nextMonths.sort((a, b) => (a < b ? 1 : -1));
 		}
 
 		function getSelectableArchiveMonths() {
-			const months = state.availableArchiveMonths && state.availableArchiveMonths.length > 0
-				? state.availableArchiveMonths
-				: buildRecentMonths(12);
+			const months = [
+				...buildRecentMonths(12),
+				...(state.availableArchiveMonths || [])
+			];
 			return Array.from(new Set(months)).sort((a, b) => (a < b ? 1 : -1));
 		}
 
@@ -618,9 +625,13 @@
 			const items = rows
 				.map((item) => toMonthlyItem(item))
 				.filter((item) => item.label || item.url !== '#');
+			const availableMonths = Array.isArray(data && data.availableMonths)
+				? data.availableMonths
+				: (Array.isArray(data && data.available_months) ? data.available_months : []);
 
 			writeMemberProfileCache(profile.userId || '', member);
 			writeMonthlyItemsCache(ym, profile.userId || '', items);
+			registerArchiveMonths(availableMonths);
 
 			return {
 				member,
