@@ -106,6 +106,7 @@ function normalizeDateForNotice(input) {
   return m[1] + "/" + ("0" + m[2]).slice(-2) + "/" + ("0" + m[3]).slice(-2);
 }
 
+// services/notice.gs の handleClientLog を置き換え
 function handleClientLog(payload) {
   var data = payload || {};
   var sheet = getOrCreateSheet(
@@ -137,8 +138,15 @@ function handleClientLog(payload) {
   ];
 
   sheet.appendRow(row);
-  updateMemberLastSeen(data);
-  updateMonthlySummary(data);
+
+  // ★安否確認メッセージの場合は、緊急性を考慮して閲覧ボードへ即時反映
+  if (String(data.action_type || "") === "safety_check_message") {
+    try {
+      syncPublicViewBoard();
+    } catch (_) {
+      // 同期エラーでログ保存応答を失敗させない
+    }
+  }
 
   return { status: "success" };
 }

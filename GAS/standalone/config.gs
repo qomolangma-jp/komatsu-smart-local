@@ -35,7 +35,8 @@ var APP_CONFIG = (function buildConfig() {
       bookroom: get("SS_BOOKROOM_ID", ""),
       chat: get("SS_CHAT_ID", get("SS_BOOKROOM_ID", "")),
       notice: get("SS_NOTICE_ID", ""),
-      attendance: get("SS_ATTENDANCE_ID", "")
+      attendance: get("SS_ATTENDANCE_ID", ""),
+      viewBoard: get("SS_VIEW_ID", get("SS_NOTICE_ID", "")) // ★追加（未設定時はnoticeにフォールバック）
     },
     sheets: {
       memberMain: get("SHEET_MEMBER_MAIN", "users"),
@@ -52,7 +53,8 @@ var APP_CONFIG = (function buildConfig() {
       attendanceAnswers: get("SHEET_ATTENDANCE_ANSWERS", "answers"),
       safetyCheckSettings: get("SHEET_SAFETY_CHECK_SETTINGS", "survey_settings"),
       safetyCheckResponses: get("SHEET_SAFETY_CHECK_RESPONSES", "survey_responses"),
-      safetyCheckAccessLog: get("SHEET_SAFETY_CHECK_ACCESS_LOG", "survey_access_log")
+      safetyCheckAccessLog: get("SHEET_SAFETY_CHECK_ACCESS_LOG", "survey_access_log"),
+      publicViewBoard: get("SHEET_PUBLIC_VIEW_BOARD", "閲覧状況一覧") // ★追加
     },
     registration: {
       formUrl: get("REGISTER_FORM_URL", "https://liff.line.me/2008893549-jeCNKx4Y")
