@@ -1,8 +1,28 @@
 /**
- * 公開用「閲覧状況一覧」シートを最新状態に同期する
- * - 配布希望(is_digital)列を追加
- * - 状況判定に「当日」「3日以内」を追加
- * - 1行目のヘッダーは初回のみ作成し、2回目以降は2行目以降のデータのみを更新する
+ * 【トリガー設定用】サーバーエラー発生時に自動リトライを行うラッパー関数
+ * ※時間主導型トリガーにはこの関数を設定してください
+ */
+function syncPublicViewBoardWithRetry() {
+  var maxRetries = 3;
+  for (var attempt = 1; attempt <= maxRetries; attempt++) {
+    try {
+      var result = syncPublicViewBoard();
+      if (result && result.status === "error") {
+        throw new Error(result.message);
+      }
+      return result;
+    } catch (e) {
+      Logger.log("syncPublicViewBoard 実行エラー (" + attempt + "/" + maxRetries + "回目): " + e);
+      if (attempt === maxRetries) {
+        throw e; // 最終試行でも失敗した場合はエラー通知を出す
+      }
+      Utilities.sleep(5000 * attempt); // 5秒、10秒と待機時間を延ばして再試行
+    }
+  }
+}
+
+/**
+ * 公開用「閲覧状況一覧」シートを最新状態に同期する（高速化・エラー対策版）
  */
 function syncPublicViewBoard() {
   var lock = LockService.getScriptLock();
@@ -16,15 +36,9 @@ function syncPublicViewBoard() {
     var memberSsId = String(props.getProperty("SS_MEMBER_ID") || "").trim();
     var noticeSsId = String(props.getProperty("SS_NOTICE_ID") || "").trim();
 
-    if (!viewSsId) {
-      throw new Error("スクリプトプロパティ SS_VIEW_ID が未設定です");
-    }
-    if (!memberSsId) {
-      throw new Error("スクリプトプロパティ SS_MEMBER_ID が未設定です");
-    }
-    if (!noticeSsId) {
-      throw new Error("スクリプトプロパティ SS_NOTICE_ID が未設定です");
-    }
+    if (!viewSsId) throw new Error("スクリプトプロパティ SS_VIEW_ID が未設定です");
+    if (!memberSsId) throw new Error("スクリプトプロパティ SS_MEMBER_ID が未設定です");
+    if (!noticeSsId) throw new Error("スクリプトプロパティ SS_NOTICE_ID が未設定です");
 
     var memberSheetName = String(props.getProperty("SHEET_MEMBER_MAIN") || "users").trim();
     var logSheetName = String(props.getProperty("SHEET_AUDIT_LOG") || "access_log_raw").trim();
@@ -33,14 +47,14 @@ function syncPublicViewBoard() {
     var now = new Date();
     var tz = "Asia/Tokyo";
 
-    // 1. 住民名簿マスタの読み込み (SS_MEMBER_ID)
+    // 1. 住民名簿マスタの読み込み (高速な getValues を使用)
     var memberSs = SpreadsheetApp.openById(memberSsId);
     var memberSheet = memberSs.getSheetByName(memberSheetName) || memberSs.getSheetByName("名簿");
     if (!memberSheet) {
       throw new Error("名簿シートが見つかりません: " + memberSheetName);
     }
 
-    var memberValues = memberSheet.getDataRange().getDisplayValues();
+    var memberValues = memberSheet.getDataRange().getValues();
     if (memberValues.length <= 1) {
       return { status: "empty_members" };
     }
@@ -98,14 +112,14 @@ function syncPublicViewBoard() {
       }
     }
 
-    // 2. アクセスログの読み込み (SS_NOTICE_ID)
+    // 2. アクセスログの読み込み (getValues により大幅高速化)
     var noticeSs = SpreadsheetApp.openById(noticeSsId);
     var logSheet = noticeSs.getSheetByName(logSheetName);
     if (!logSheet) {
       throw new Error("ログシートが見つかりません: " + logSheetName);
     }
 
-    var logValues = logSheet.getDataRange().getDisplayValues();
+    var logValues = logSheet.getDataRange().getValues();
     var lHeaders = logValues.length > 0 ? vbBuildHeaderMap_(logValues[0]) : {};
 
     var tsIdx = lHeaders["timestamp"];
@@ -120,11 +134,11 @@ function syncPublicViewBoard() {
         if (!uid || !memberMap[uid]) continue;
 
         var targetMember = memberMap[uid];
-        var tsParts = vbParseTimestamp_(lr[tsIdx]);
+        var tsParts = vbParseTimestampFast_(lr[tsIdx], tz);
         if (!tsParts) continue;
 
         var actType = String(lr[actIdx] || "").trim();
-        var itemLabel = lblIdx !== undefined ? String(lr[lblIdx] || "").trim() : "";
+        var itemLabel = lblIdx !== undefined ? String(lblIdx !== undefined ? lr[lblIdx] : "").trim() : "";
 
         if (actType === "item_redirect") continue;
 
@@ -147,7 +161,13 @@ function syncPublicViewBoard() {
 
         if (targetMember.history.length < 5) {
           var dayKey = tsParts.ymd + "_" + categoryTag;
-          var alreadyHasSameDay = targetMember.history.some(function (h) { return h.dayKey === dayKey; });
+          var alreadyHasSameDay = false;
+          for (var hIdx = 0; hIdx < targetMember.history.length; hIdx++) {
+            if (targetMember.history[hIdx].dayKey === dayKey) {
+              alreadyHasSameDay = true;
+              break;
+            }
+          }
           if (!alreadyHasSameDay) {
             targetMember.history.push({
               dayKey: dayKey,
@@ -172,22 +192,11 @@ function syncPublicViewBoard() {
       return a.name.localeCompare(b.name, "ja");
     });
 
-    // 4. データ行の組み立て（D列に「配布希望」を追加し全14列構成）
+    // 4. データ行の組み立て
     var outputHeader = [
-      "班",
-      "氏名",
-      "区分",
-      "配布希望",
-      "状況判定",
-      "最終安否確認",
-      "最終回覧閲覧",
-      "経過日数",
-      "最新の操作内容",
-      "履歴1（最新）",
-      "履歴2",
-      "履歴3",
-      "履歴4",
-      "履歴5"
+      "班", "氏名", "区分", "配布希望", "状況判定",
+      "最終安否確認", "最終回覧閲覧", "経過日数", "最新の操作内容",
+      "履歴1（最新）", "履歴2", "履歴3", "履歴4", "履歴5"
     ];
 
     var dataRows = [];
@@ -228,20 +237,9 @@ function syncPublicViewBoard() {
       var h5 = m.history[4] ? m.history[4].text : "-";
 
       dataRows.push([
-        m.group,
-        m.name,
-        m.roleLabel,
-        m.digitalLabel,
-        badge,
-        safetyStr,
-        noticeStr,
-        elapsedDays,
-        m.lastActionDesc,
-        h1,
-        h2,
-        h3,
-        h4,
-        h5
+        m.group, m.name, m.roleLabel, m.digitalLabel, badge,
+        safetyStr, noticeStr, elapsedDays, m.lastActionDesc,
+        h1, h2, h3, h4, h5
       ]);
     });
 
@@ -264,11 +262,9 @@ function syncPublicViewBoard() {
     }
 
     if (dataRows.length > 0) {
-      // 1列ずつテキスト書式(@)を指定（F:最終安否, G:最終回覧, J〜N:履歴1〜5）
-      var textCols = [6, 7, 10, 11, 12, 13, 14];
-      for (var c = 0; c < textCols.length; c++) {
-        viewSheet.getRange(2, textCols[c], dataRows.length, 1).setNumberFormat("@");
-      }
+      // テキスト書式(@)のAPI呼び出しを7回から2回に集約して高速化
+      viewSheet.getRange(2, 6, dataRows.length, 2).setNumberFormat("@");  // F〜G列 (6〜7列目)
+      viewSheet.getRange(2, 10, dataRows.length, 5).setNumberFormat("@"); // J〜N列 (10〜14列目)
       viewSheet.getRange(2, 1, dataRows.length, outputHeader.length).setValues(dataRows);
     }
 
@@ -292,6 +288,30 @@ function syncPublicViewBoard() {
   } finally {
     lock.releaseLock();
   }
+}
+
+/**
+ * Dateオブジェクトと文字列の両方に対応した高速タイムスタンプ解析関数
+ */
+function vbParseTimestampFast_(raw, tz) {
+  if (!raw) return null;
+
+  // getValues() でDateオブジェクトとして取得された場合（最速パス）
+  if (raw instanceof Date && !isNaN(raw.getTime())) {
+    var formatted = Utilities.formatDate(raw, tz, "yyyy-MM-dd-HH-mm-ss");
+    var p = formatted.split("-");
+    return {
+      y: Number(p[0]),
+      m: Number(p[1]),
+      d: Number(p[2]),
+      ymd: p[0] + "-" + p[1] + "-" + p[2],
+      sortKey: p[0] + p[1] + p[2] + p[3] + p[4] + p[5],
+      display: p[1] + "/" + p[2] + " " + p[3] + ":" + p[4]
+    };
+  }
+
+  // 文字列として格納されている場合は従来の正規表現パースにフォールバック
+  return vbParseTimestamp_(raw);
 }
 
 function vbFormatDigitalPref_(val) {
