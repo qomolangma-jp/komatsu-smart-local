@@ -34,6 +34,10 @@
     .form-label { font-size: 12px; font-weight: bold; color: #334155; }
     .form-label span.note { font-weight: normal; color: #64748b; font-size: 11px; margin-left: 6px; }
     textarea { width: 100%; box-sizing: border-box; padding: 8px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 13px; resize: vertical; font-family: inherit; }
+    textarea::placeholder { color: #b8c2d1; opacity: 1; }
+    textarea::-webkit-input-placeholder { color: #b8c2d1; opacity: 1; }
+    textarea::-moz-placeholder { color: #b8c2d1; opacity: 1; }
+    textarea:-ms-input-placeholder { color: #b8c2d1; opacity: 1; }
     .btn-row { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
     .btn-primary { background: #2563eb; color: #fff; border: none; padding: 8px 16px; border-radius: 6px; font-weight: bold; font-size: 13px; cursor: pointer; }
     .btn-secondary { background: #e2e8f0; color: #1e293b; border: none; padding: 6px 12px; border-radius: 6px; font-size: 12px; cursor: pointer; }
@@ -164,7 +168,10 @@
 
       document.getElementById('currentTargetName').textContent = thread.userName + ' さんからの問い合わせ';
 
-      thread.inquiries.forEach(item => {
+      thread.inquiries
+        .slice()
+        .sort((a, b) => (b.timestampMs || 0) - (a.timestampMs || 0))
+        .forEach(item => {
         const card = document.createElement('div');
         card.className = 'inquiry-card ' + (item.isReplied ? 'replied' : 'unreplied');
 
@@ -210,9 +217,9 @@
           </div>
         `;
         area.appendChild(card);
-      });
+        });
 
-      area.scrollTop = area.scrollHeight;
+      area.scrollTop = 0;
     }
 
     async function submitReply(rowNumber, targetUserId) {

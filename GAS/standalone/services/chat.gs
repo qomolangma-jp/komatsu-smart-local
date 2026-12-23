@@ -511,16 +511,26 @@ function apiGetChatThreads(adminUserId) {
     threadMap[lineId].inquiries.push({
       rowNumber: rowNumber,
       timestamp: formattedDate,
+      timestampMs: isNaN(rawDate.getTime()) ? 0 : rawDate.getTime(),
       message: msg,
       reply: replyVal,
       memo: memoVal,
       isReplied: isReplied
     });
-    threadMap[lineId].lastTimestampMs = !isNaN(rawDate.getTime()) ? rawDate.getTime() : i;
-    threadMap[lineId].lastMessage = msg;
+    var timestampMs = isNaN(rawDate.getTime()) ? 0 : rawDate.getTime();
+    if (timestampMs > threadMap[lineId].lastTimestampMs) {
+      threadMap[lineId].lastTimestampMs = timestampMs;
+      threadMap[lineId].lastMessage = msg;
+    }
   }
 
-  var threads = Object.keys(threadMap).map(function (k) { return threadMap[k]; }).sort(function (a, b) {
+  var threads = Object.keys(threadMap).map(function (k) {
+    var thread = threadMap[k];
+    thread.inquiries.sort(function (a, b) {
+      return b.timestampMs - a.timestampMs;
+    });
+    return thread;
+  }).sort(function (a, b) {
     return b.lastTimestampMs - a.lastTimestampMs;
   });
 
