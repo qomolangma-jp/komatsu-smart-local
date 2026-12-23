@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>問い合わせ返答ツール（管理者専用）</title>
+  <link rel="icon" href="../common/favicon.ico" />
+  <link rel="stylesheet" href="../common/app-shell.css" />
+  <script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
+  <script src="../common/app-config.js"></script>
+  <style>
+    body { font-family: sans-serif; margin: 0; background: #f4f6f8; color: #1e293b; }
+    header { background: #1e293b; color: #fff; padding: 12px 16px; display: flex; justify-content: space-between; align-items: center; }
+    header h1 { font-size: 16px; margin: 0; }
+    .status-bar { font-size: 12px; opacity: 0.85; }
+    .container { display: flex; height: calc(100vh - 48px); }
+    .thread-list { width: 32%; max-width: 320px; background: #fff; border-right: 1px solid #cbd5e1; overflow-y: auto; }
+    .thread-item { padding: 12px; border-bottom: 1px solid #e2e8f0; cursor: pointer; }
+    .thread-item:hover, .thread-item.active { background: #eef2ff; }
+    .thread-name { font-weight: bold; font-size: 14px; display: flex; justify-content: space-between; align-items: center; }
+    .badge-unreplied { background: #ef4444; color: #fff; font-size: 11px; padding: 2px 7px; border-radius: 10px; }
+    .thread-preview { font-size: 12px; color: #64748b; margin-top: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .chat-pane { flex: 1; display: flex; flex-direction: column; background: #f8fafc; overflow: hidden; }
+    .chat-header { padding: 10px 16px; background: #fff; border-bottom: 1px solid #cbd5e1; font-weight: bold; display: flex; justify-content: space-between; align-items: center; }
+    .inquiries-area { flex: 1; padding: 16px; overflow-y: auto; display: flex; flex-direction: column; gap: 16px; }
+    .inquiry-card { background: #fff; border: 1px solid #cbd5e1; border-radius: 10px; padding: 14px; box-shadow: 0 1px 2px rgba(0,0,0,0.03); }
+    .inquiry-card.unreplied { border-left: 4px solid #ef4444; }
+    .inquiry-card.replied { border-left: 4px solid #22c55e; }
+    .card-meta { font-size: 12px; color: #64748b; display: flex; justify-content: space-between; margin-bottom: 6px; }
+    .msg-box { font-size: 14px; line-height: 1.5; white-space: pre-wrap; word-break: break-word; background: #f8fafc; padding: 10px; border-radius: 6px; border: 1px solid #e2e8f0; }
+    .reply-history { margin-top: 10px; background: #f0fdf4; border: 1px solid #bbf7d0; padding: 10px; border-radius: 6px; font-size: 13px; white-space: pre-wrap; }
+    .memo-history { margin-top: 8px; background: #fffbeb; border: 1px solid #fde68a; padding: 8px 10px; border-radius: 6px; font-size: 12px; white-space: pre-wrap; color: #78350f; }
+    .form-section { margin-top: 12px; padding-top: 12px; border-top: 1px dashed #cbd5e1; display: flex; flex-direction: column; gap: 8px; }
+    .form-label { font-size: 12px; font-weight: bold; color: #334155; }
+    .form-label span.note { font-weight: normal; color: #64748b; font-size: 11px; margin-left: 6px; }
+    textarea { width: 100%; box-sizing: border-box; padding: 8px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 13px; resize: vertical; font-family: inherit; }
+    .btn-row { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
+    .btn-primary { background: #2563eb; color: #fff; border: none; padding: 8px 16px; border-radius: 6px; font-weight: bold; font-size: 13px; cursor: pointer; }
+    .btn-secondary { background: #e2e8f0; color: #1e293b; border: none; padding: 6px 12px; border-radius: 6px; font-size: 12px; cursor: pointer; }
+    .btn-primary:disabled, .btn-secondary:disabled { opacity: 0.5; cursor: not-allowed; }
+    .center-msg { padding: 40px 20px; text-align: center; color: #475569; }
+    .error-box { background: #fee2e2; color: #991b1b; padding: 20px; margin: 24px auto; max-width: 420px; border-radius: 8px; text-align: center; }
+    .back-btn { display: none; background: transparent; border: 1px solid #cbd5e1; border-radius: 4px; padding: 4px 8px; font-size: 12px; cursor: pointer; }
+    @media (max-width: 680px) {
+      .container.chat-open .thread-list { display: none; }
+      .container:not(.chat-open) .chat-pane { display: none; }
+      .thread-list { width: 100%; max-width: none; }
+      .back-btn { display: inline-block; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>問い合わせ返答ツール</h1>
+    <div class="status-bar" id="adminInfo">認証確認中...</div>
+  </header>
+
+  <div id="loadingView" class="center-msg">権限を確認しています...</div>
+  <div id="forbiddenView" class="error-box" style="display:none;">
+    <strong>アクセス権限がありません</strong>
+    <p style="font-size:13px; margin-top:8px;">このツールは alert 列に「chat」が設定されている管理者のみ利用可能です。</p>
+  </div>
+
+  <div id="mainView" class="container" style="display:none;">
+    <div class="thread-list" id="threadList"></div>
+    <div class="chat-pane">
+      <div class="chat-header">
+        <button class="back-btn" id="backBtn">← 一覧</button>
+        <span id="currentTargetName">左の一覧から住民を選択してください</span>
+        <button class="btn-secondary" id="reloadBtn">最新に更新</button>
+      </div>
+      <div class="inquiries-area" id="inquiriesArea"></div>
+    </div>
+  </div>
+
+  <script>
+    const LIFF_ID = (window.APP_CONFIG && window.APP_CONFIG.CHAT_ADMIN_LIFF_ID) || (window.APP_CONFIG && window.APP_CONFIG.LIFF_ID) || 'YOUR_LIFF_ID';
+    const GAS_API_URL = (window.APP_CONFIG && window.APP_CONFIG.GAS_API_URL) || 'YOUR_GAS_WEBAPP_URL';
+
+    let adminUserId = '';
+    let threadsData = [];
+    let selectedUserId = null;
+
+    async function initApp() {
+      try {
+        await liff.init({ liffId: LIFF_ID });
+        if (!liff.isLoggedIn()) {
+          liff.login();
+          return;
+        }
+        const profile = await liff.getProfile();
+        adminUserId = profile.userId;
+        await loadThreads();
+      } catch (err) {
+        document.getElementById('loadingView').textContent = '初期化エラー: ' + err.message;
+      }
+    }
+
+    async function loadThreads() {
+      const liffToken = liff.getAccessToken() || '';
+      const res = await fetch(GAS_API_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({
+          action: 'chat.threads',
+          adminUserId: adminUserId,
+          liff_token: liffToken
+        })
+      });
+      const data = await res.json();
+      document.getElementById('loadingView').style.display = 'none';
+
+      if (!data.ok) {
+        document.getElementById('forbiddenView').style.display = 'block';
+        document.getElementById('adminInfo').textContent = 'アクセス拒否';
+        return;
+      }
+
+      document.getElementById('adminInfo').textContent = '担当: ' + data.adminName;
+      document.getElementById('mainView').style.display = 'flex';
+      threadsData = data.threads || [];
+      renderThreadList();
+
+      if (selectedUserId) {
+        renderInquiries(selectedUserId);
+      }
+    }
+
+    function renderThreadList() {
+      const listEl = document.getElementById('threadList');
+      listEl.innerHTML = '';
+      if (threadsData.length === 0) {
+        listEl.innerHTML = '<div class="center-msg">問い合わせ履歴はありません</div>';
+        return;
+      }
+      threadsData.forEach(t => {
+        const div = document.createElement('div');
+        div.className = 'thread-item' + (t.userId === selectedUserId ? ' active' : '');
+        div.innerHTML = `
+          <div class="thread-name">
+            <span>${escapeHtml(t.userName)}</span>
+            ${t.unrepliedCount > 0 ? `<span class="badge-unreplied">未回答 ${t.unrepliedCount}</span>` : ''}
+          </div>
+          <div class="thread-preview">${escapeHtml(t.lastMessage)}</div>
+        `;
+        div.onclick = () => selectThread(t.userId);
+        listEl.appendChild(div);
+      });
+    }
+
+    function selectThread(userId) {
+      selectedUserId = userId;
+      document.getElementById('mainView').classList.add('chat-open');
+      renderThreadList();
+      renderInquiries(userId);
+    }
+
+    function renderInquiries(userId) {
+      const thread = threadsData.find(t => t.userId === userId);
+      const area = document.getElementById('inquiriesArea');
+      area.innerHTML = '';
+      if (!thread) return;
+
+      document.getElementById('currentTargetName').textContent = thread.userName + ' さんからの問い合わせ';
+
+      thread.inquiries.forEach(item => {
+        const card = document.createElement('div');
+        card.className = 'inquiry-card ' + (item.isReplied ? 'replied' : 'unreplied');
+
+        const statusBadge = item.isReplied
+          ? '<span style="color:#16a34a;font-weight:bold;">● 回答済み</span>'
+          : '<span style="color:#dc2626;font-weight:bold;">● 未回答</span>';
+
+        const replyBlock = item.reply
+          ? `<div class="reply-history"><strong>【送信済み回答（reply列）】</strong>\n${escapeHtml(item.reply)}</div>`
+          : '';
+
+        const memoBlock = item.memo
+          ? `<div class="memo-history"><strong>【回答理由・内部メモ（memo列）】</strong>\n${escapeHtml(item.memo)}</div>`
+          : '';
+
+        card.innerHTML = `
+          <div class="card-meta">
+            <span>受信日時: ${escapeHtml(item.timestamp)}（行 #${item.rowNumber}）</span>
+            ${statusBadge}
+          </div>
+          <div class="msg-box">${escapeHtml(item.message)}</div>
+          ${replyBlock}
+          ${memoBlock}
+
+          <div class="form-section">
+            <label class="form-label">
+              LINEで返信する回答内容（reply列に日時付きで保存）
+              <span class="note">※住民のLINEに直接送信されます</span>
+            </label>
+            <textarea id="reply_${item.rowNumber}" rows="3" placeholder="住民へ送信する回答を入力してください..."></textarea>
+
+            <label class="form-label">
+              回答理由・判断経緯メモ（memo列に保存）
+              <span class="note">※どうしてこのような回答をしたかを記入（住民には送信されません）</span>
+            </label>
+            <textarea id="memo_${item.rowNumber}" rows="2" placeholder="例：役員会（12/15）の決定事項に基づき案内、館長に電話確認済み 等"></textarea>
+
+            <div class="btn-row">
+              <button class="btn-primary" onclick="submitReply(${item.rowNumber}, '${escapeHtml(thread.userId)}')">
+                LINE回答を送信して記録
+              </button>
+            </div>
+          </div>
+        `;
+        area.appendChild(card);
+      });
+
+      area.scrollTop = area.scrollHeight;
+    }
+
+    async function submitReply(rowNumber, targetUserId) {
+      const replyEl = document.getElementById('reply_' + rowNumber);
+      const memoEl = document.getElementById('memo_' + rowNumber);
+      const replyText = replyEl.value.trim();
+      const memoText = memoEl.value.trim();
+
+      if (!replyText) {
+        alert('住民へ送信する回答内容を入力してください。');
+        return;
+      }
+      if (!memoText) {
+        const proceed = confirm('「どうしてこのような回答をしたか（memo）」が未入力です。このまま送信しますか？');
+        if (!proceed) return;
+      }
+
+      replyEl.disabled = true;
+      memoEl.disabled = true;
+
+      try {
+        const liffToken = liff.getAccessToken() || '';
+        const res = await fetch(GAS_API_URL, {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify({
+            action: 'chat.reply',
+            adminUserId: adminUserId,
+            liff_token: liffToken,
+            rowNumber: rowNumber,
+            targetUserId: targetUserId,
+            replyText: replyText,
+            memoText: memoText
+          })
+        });
+        const data = await res.json();
+        if (!data.ok) {
+          alert('送信エラー: ' + (data.message || data.error));
+          replyEl.disabled = false;
+          memoEl.disabled = false;
+          return;
+        }
+        await loadThreads();
+      } catch (e) {
+        alert('通信エラーが発生しました: ' + e.message);
+        replyEl.disabled = false;
+        memoEl.disabled = false;
+      }
+    }
+
+    function escapeHtml(str) {
+      return String(str || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    document.getElementById('reloadBtn').addEventListener('click', loadThreads);
+    document.getElementById('backBtn').addEventListener('click', () => {
+      document.getElementById('mainView').classList.remove('chat-open');
+    });
+
+    initApp();
+  </script>
+</body>
+</html>

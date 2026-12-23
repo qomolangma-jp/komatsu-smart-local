@@ -36,6 +36,7 @@ function handleLineWebhook(events, options) {
         var memberName = getMemberNameByLineId(userId);
         var lineName = getLineProfileName(userId);
 
+        // ★変更①：「[安否]確認」の場合のみ安否確認を動作させ、チャット履歴には残さない
         if (isSafetyCheckMessage(text)) {
           var safetyCheckResult = handleSafetyCheckLineMessage({
             eventId: event.webhookEventId || (event.message && event.message.id) || "",
@@ -49,13 +50,18 @@ function handleLineWebhook(events, options) {
           if (safetyCheckResult && safetyCheckResult.status === "success") {
             sendSafetyCheckReply(event.replyToken, safetyCheckResult);
           }
+
+          processed++;
+          return; // ← ここで終了するため chat シートには保存されず、管理者通知も飛ばない
         }
 
+        // ★変更②：一般問い合わせのみ chatRows に追加（E列に reply を追加）
         chatRows.push({
           created_at: Utilities.formatDate(ts, "JST", "yyyy/MM/dd HH:mm:ss"),
           line_id: userId,
           line_name: lineName,
           name: memberName,
+          reply: "",
           message: text,
           memo: ""
         });
@@ -86,12 +92,13 @@ function handleLineWebhook(events, options) {
 
   if (chatRows.length > 0) {
     try {
+      // ★変更②：E列に reply を追加した7列構成に更新
+      var expectedHeaders = ["created_at", "line_id", "line_name", "name", "reply", "message", "memo"];
       var sheet = getOrCreateSheet(
         APP_CONFIG.spreadsheets.chat,
         APP_CONFIG.sheets.chatLog,
-        ["created_at", "line_id", "line_name", "name", "message", "memo"]
+        expectedHeaders
       );
-      var expectedHeaders = ["created_at", "line_id", "line_name", "name", "message", "memo"];
       var headerValues = sheet.getRange(1, 1, 1, expectedHeaders.length).getDisplayValues()[0];
       var headerText = headerValues.join("|");
       var expectedText = expectedHeaders.join("|");
@@ -106,6 +113,7 @@ function handleLineWebhook(events, options) {
           row.line_id,
           row.line_name,
           row.name,
+          row.reply,
           row.message,
           row.memo
         ];
@@ -119,6 +127,9 @@ function handleLineWebhook(events, options) {
         spreadsheet_id: APP_CONFIG.spreadsheets.chat,
         sheet_name: APP_CONFIG.sheets.chatLog
       });
+
+      // ★変更②：alert列に「chat」を持つ管理者へLINE通知を送信
+      notifyChatAdmins_(chatRows, requestId);
     } catch (writeErr) {
       failed++;
       recordWebhookDiagnostic("error", "sheet.write.error", "Failed to write chat history", {
@@ -322,4 +333,324 @@ function recordWebhookDiagnostic(level, phase, message, meta) {
   } catch (err) {
     Logger.log("[WEBHOOK_LOG_FALLBACK][%s][%s] %s %s / %s", record.level, record.phase, record.message, record.meta, String(err));
   }
+}
+
+/* ============================================================================
+ * ★変更③：ここから下を末尾に追記（管理者通知 & 管理者専用返答ツール用API）
+ * ============================================================================ */
+
+/**
+ * ユーザー名簿シートから会員マップと alert列に「chat」を持つ管理者一覧を取得
+ */
+function loadUsersMapAndChatAdmins_() {
+  var props = PropertiesService.getScriptProperties();
+  var usersSsId =
+    (APP_CONFIG.spreadsheets && (APP_CONFIG.spreadsheets.member || APP_CONFIG.spreadsheets.users)) ||
+    props.getProperty("USERS_SPREADSHEET_ID") ||
+    "";
+  var usersSheetName =
+    (APP_CONFIG.sheets && (APP_CONFIG.sheets.users || APP_CONFIG.sheets.member)) ||
+    "users";
+
+  var ss = SpreadsheetApp.openById(usersSsId);
+  var sheet = ss.getSheetByName(usersSheetName);
+  var values = sheet ? sheet.getDataRange().getValues() : [];
+
+  var userMap = {};
+  var chatAdminIds = [];
+  if (values.length < 2) return { userMap: userMap, chatAdminIds: chatAdminIds };
+
+  var headers = values[0].map(function (h) { return String(h).trim(); });
+  var idxLineId = headers.indexOf("line_id");
+  var idxLineName = headers.indexOf("line_name");
+  var idxName2 = headers.indexOf("name_2nd");
+  var idxName1 = headers.indexOf("name_1st");
+  var idxAlert = headers.indexOf("alert");
+
+  for (var i = 1; i < values.length; i++) {
+    var row = values[i];
+    var lineId = idxLineId >= 0 ? String(row[idxLineId] || "").trim() : "";
+    if (!lineId) continue;
+
+    var fullName = [
+      idxName2 >= 0 ? String(row[idxName2] || "").trim() : "",
+      idxName1 >= 0 ? String(row[idxName1] || "").trim() : ""
+    ].filter(Boolean).join(" ");
+    var lineName = idxLineName >= 0 ? String(row[idxLineName] || "").trim() : "";
+    var alertRaw = idxAlert >= 0 ? String(row[idxAlert] || "") : "";
+    var alerts = alertRaw.split(",").map(function (s) { return s.trim().toLowerCase(); }).filter(Boolean);
+    var isChatAdmin = alerts.indexOf("chat") !== -1;
+
+    userMap[lineId] = {
+      lineId: lineId,
+      lineName: lineName,
+      name: fullName || "Nodata",
+      displayName: fullName || lineName || "未登録ユーザー",
+      isChatAdmin: isChatAdmin
+    };
+
+    if (isChatAdmin) {
+      chatAdminIds.push(lineId);
+    }
+  }
+
+  return { userMap: userMap, chatAdminIds: chatAdminIds };
+}
+
+/**
+ * 新規問い合わせを alert列に「chat」を持つ管理者へLINE通知
+ */
+function notifyChatAdmins_(chatRows, requestId) {
+  try {
+    var info = loadUsersMapAndChatAdmins_();
+    if (!info.chatAdminIds || info.chatAdminIds.length === 0) return;
+
+    var adminToolUrl = PropertiesService.getScriptProperties().getProperty("CHAT_ADMIN_LIFF_URL") || "";
+
+    chatRows.forEach(function (row) {
+      var senderDisplay = (row.name && row.name !== "Nodata")
+        ? row.name
+        : (row.line_name || "未登録ユーザー");
+      var notifyText =
+        "【新規問い合わせ】\n" +
+        "送信者: " + senderDisplay + "\n" +
+        "内容:\n" + String(row.message || "").trim() +
+        (adminToolUrl ? "\n\n▼返答ツールを開く\n" + adminToolUrl : "");
+
+      sendChatLineMulticast_(info.chatAdminIds, notifyText);
+    });
+
+    recordWebhookDiagnostic("info", "chat.admin.notify.success", "Chat admins notified", {
+      request_id: requestId || "",
+      admin_count: info.chatAdminIds.length,
+      message_count: chatRows.length
+    });
+  } catch (err) {
+    recordWebhookDiagnostic("error", "chat.admin.notify.error", "Failed to notify chat admins", {
+      request_id: requestId || "",
+      error: String(err)
+    });
+  }
+}
+
+/**
+ * [API] 管理者返答ツール：権限チェック＆スレッド一覧取得
+ */
+function apiGetChatThreads(adminUserId) {
+  var info = loadUsersMapAndChatAdmins_();
+  var admin = info.userMap[String(adminUserId || "").trim()];
+
+  if (!admin || !admin.isChatAdmin) {
+    return { ok: false, error: "FORBIDDEN", message: "alert列に chat 権限がありません。" };
+  }
+
+  var sheet = getOrCreateSheet(
+    APP_CONFIG.spreadsheets.chat,
+    APP_CONFIG.sheets.chatLog,
+    ["created_at", "line_id", "line_name", "name", "reply", "message", "memo"]
+  );
+  if (sheet.getLastRow() < 2) {
+    return { ok: true, adminName: admin.displayName, threads: [] };
+  }
+
+  var rows = sheet.getDataRange().getValues();
+  var headers = rows[0].map(function (h) { return String(h).trim(); });
+  var idxCreated = headers.indexOf("created_at");
+  var idxLineId = headers.indexOf("line_id");
+  var idxLineName = headers.indexOf("line_name");
+  var idxName = headers.indexOf("name");
+  var idxReply = headers.indexOf("reply");
+  var idxMessage = headers.indexOf("message");
+  var idxMemo = headers.indexOf("memo");
+
+  var threadMap = {};
+  var validLineIdRegex = /^U[0-9a-fA-F]{32}$/;
+
+  for (var i = 1; i < rows.length; i++) {
+    var r = rows[i];
+    var rowNumber = i + 1;
+    var lineId = idxLineId >= 0 ? String(r[idxLineId] || "").trim() : "";
+    var msg = idxMessage >= 0 ? String(r[idxMessage] || "") : "";
+    var replyVal = idxReply >= 0 ? String(r[idxReply] || "").trim() : "";
+    var memoVal = idxMemo >= 0 ? String(r[idxMemo] || "").trim() : "";
+
+    if (!validLineIdRegex.test(lineId) || !msg.trim()) continue;
+    if (isSafetyCheckMessage(msg)) continue; // 過去ログの [安否]確認 を除外
+
+    var rawDate = (idxCreated >= 0 && r[idxCreated]) ? new Date(r[idxCreated]) : new Date(0);
+    var formattedDate = !isNaN(rawDate.getTime())
+      ? Utilities.formatDate(rawDate, "JST", "yyyy/MM/dd HH:mm")
+      : String(r[idxCreated] || "");
+
+    var sheetNameVal = idxName >= 0 ? String(r[idxName] || "").trim() : "";
+    var sheetLineNameVal = idxLineName >= 0 ? String(r[idxLineName] || "").trim() : "";
+    var knownUser = info.userMap[lineId];
+    var displayName =
+      (knownUser && knownUser.displayName) ||
+      (sheetNameVal && sheetNameVal !== "Nodata" ? sheetNameVal : "") ||
+      sheetLineNameVal ||
+      "未登録ユーザー";
+
+    if (!threadMap[lineId]) {
+      threadMap[lineId] = {
+        userId: lineId,
+        userName: displayName,
+        lastTimestampMs: 0,
+        lastMessage: "",
+        unrepliedCount: 0,
+        inquiries: []
+      };
+    }
+
+    var isReplied = replyVal.length > 0;
+    if (!isReplied) {
+      threadMap[lineId].unrepliedCount += 1;
+    }
+
+    threadMap[lineId].userName = displayName;
+    threadMap[lineId].inquiries.push({
+      rowNumber: rowNumber,
+      timestamp: formattedDate,
+      message: msg,
+      reply: replyVal,
+      memo: memoVal,
+      isReplied: isReplied
+    });
+    threadMap[lineId].lastTimestampMs = !isNaN(rawDate.getTime()) ? rawDate.getTime() : i;
+    threadMap[lineId].lastMessage = msg;
+  }
+
+  var threads = Object.keys(threadMap).map(function (k) { return threadMap[k]; }).sort(function (a, b) {
+    return b.lastTimestampMs - a.lastTimestampMs;
+  });
+
+  return { ok: true, adminName: admin.displayName, threads: threads };
+}
+
+/**
+ * [API] 管理者返答ツール：LINE返信送信 ＋ reply列（回答内容+回答日時）と memo列（回答理由）を更新
+ */
+function apiReplyChatMessage(adminUserId, rowNumber, targetUserId, replyText, memoText) {
+  var info = loadUsersMapAndChatAdmins_();
+  var admin = info.userMap[String(adminUserId || "").trim()];
+
+  if (!admin || !admin.isChatAdmin) {
+    return { ok: false, error: "FORBIDDEN", message: "権限がありません。" };
+  }
+
+  var targetRow = Number(rowNumber);
+  var targetId = String(targetUserId || "").trim();
+  var cleanReply = String(replyText || "").trim();
+  var cleanMemo = String(memoText || "").trim();
+
+  if (!targetRow || targetRow < 2 || !/^U[0-9a-fA-F]{32}$/.test(targetId) || !cleanReply) {
+    return { ok: false, error: "INVALID_PARAMS", message: "対象行・送信先・回答内容のいずれかが不正です。" };
+  }
+
+  var sheet = getOrCreateSheet(
+    APP_CONFIG.spreadsheets.chat,
+    APP_CONFIG.sheets.chatLog,
+    ["created_at", "line_id", "line_name", "name", "reply", "message", "memo"]
+  );
+  var headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getDisplayValues()[0].map(function (h) {
+    return String(h).trim();
+  });
+  var idxLineId = headers.indexOf("line_id");
+  var idxReply = headers.indexOf("reply");
+  var idxMemo = headers.indexOf("memo");
+
+  if (idxLineId < 0 || idxReply < 0 || idxMemo < 0) {
+    return { ok: false, error: "SCHEMA_ERROR", message: "chatシートに reply 列または memo 列が見つかりません。" };
+  }
+
+  var rowLineId = String(sheet.getRange(targetRow, idxLineId + 1).getValue() || "").trim();
+  if (rowLineId !== targetId) {
+    return { ok: false, error: "ROW_MISMATCH", message: "対象行のユーザーIDが一致しません。画面を更新してください。" };
+  }
+
+  // 1. LINE Push API で住民に回答送信
+  sendChatLinePush_(targetId, cleanReply);
+
+  // 2. reply列へ「回答内容 + 回答日時（+ 担当）」を書き込み
+  var nowStr = Utilities.formatDate(new Date(), "JST", "yyyy/MM/dd HH:mm:ss");
+  var replyEntry = cleanReply + "\n（回答日時: " + nowStr + " / 担当: " + admin.displayName + "）";
+  var replyCell = sheet.getRange(targetRow, idxReply + 1);
+  var existingReply = String(replyCell.getValue() || "").trim();
+  replyCell.setValue(existingReply ? (existingReply + "\n---\n" + replyEntry) : replyEntry);
+
+  // 3. memo列へ「どうしてこのような回答をしたか」を書き込み
+  if (cleanMemo) {
+    var memoCell = sheet.getRange(targetRow, idxMemo + 1);
+    var existingMemo = String(memoCell.getValue() || "").trim();
+    var memoEntry = "[" + nowStr + " " + admin.displayName + "] " + cleanMemo;
+    memoCell.setValue(existingMemo ? (existingMemo + "\n" + memoEntry) : memoEntry);
+  }
+
+  return { ok: true };
+}
+
+/**
+ * [API] memo列（回答理由・内部メモ）のみの更新
+ */
+function apiUpdateChatMemo(adminUserId, rowNumber, memoText) {
+  var info = loadUsersMapAndChatAdmins_();
+  var admin = info.userMap[String(adminUserId || "").trim()];
+  if (!admin || !admin.isChatAdmin) {
+    return { ok: false, error: "FORBIDDEN", message: "権限がありません。" };
+  }
+
+  var targetRow = Number(rowNumber);
+  if (!targetRow || targetRow < 2) {
+    return { ok: false, error: "INVALID_PARAMS", message: "行番号が不正です。" };
+  }
+
+  var sheet = getOrCreateSheet(
+    APP_CONFIG.spreadsheets.chat,
+    APP_CONFIG.sheets.chatLog,
+    ["created_at", "line_id", "line_name", "name", "reply", "message", "memo"]
+  );
+  var headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getDisplayValues()[0].map(function (h) {
+    return String(h).trim();
+  });
+  var idxMemo = headers.indexOf("memo");
+  if (idxMemo < 0) {
+    return { ok: false, error: "SCHEMA_ERROR", message: "memo列が見つかりません。" };
+  }
+
+  sheet.getRange(targetRow, idxMemo + 1).setValue(String(memoText || "").trim());
+  return { ok: true };
+}
+
+function sendChatLinePush_(toUserId, text) {
+  var token = APP_CONFIG.line && APP_CONFIG.line.channelAccessToken
+    ? String(APP_CONFIG.line.channelAccessToken).trim()
+    : "";
+  if (!token) throw new Error("LINE channelAccessToken is missing");
+
+  UrlFetchApp.fetch("https://api.line.me/v2/bot/message/push", {
+    method: "post",
+    contentType: "application/json; charset=UTF-8",
+    headers: { Authorization: "Bearer " + token },
+    payload: JSON.stringify({
+      to: toUserId,
+      messages: [{ type: "text", text: text }]
+    })
+  });
+}
+
+function sendChatLineMulticast_(toUserIds, text) {
+  var token = APP_CONFIG.line && APP_CONFIG.line.channelAccessToken
+    ? String(APP_CONFIG.line.channelAccessToken).trim()
+    : "";
+  if (!token) throw new Error("LINE channelAccessToken is missing");
+
+  UrlFetchApp.fetch("https://api.line.me/v2/bot/message/multicast", {
+    method: "post",
+    contentType: "application/json; charset=UTF-8",
+    headers: { Authorization: "Bearer " + token },
+    payload: JSON.stringify({
+      to: toUserIds,
+      messages: [{ type: "text", text: text }]
+    })
+  });
 }

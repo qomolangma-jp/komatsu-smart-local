@@ -253,6 +253,40 @@ function routePost(action, e, payload) {
     case "log":
       return jsonResponse(handleClientLog(payload), callback);
 
+    case "chat.threads":
+      if (!verifyLiffToken(payload.liff_token)) {
+        return errorResponse(action, "Invalid LIFF token", "", callback);
+      }
+      return jsonResponse(apiGetChatThreads(payload.adminUserId), callback);
+
+    case "chat.reply":
+      if (!verifyLiffToken(payload.liff_token)) {
+        return errorResponse(action, "Invalid LIFF token", "", callback);
+      }
+      return jsonResponse(
+        apiReplyChatMessage(
+          payload.adminUserId,
+          payload.rowNumber,
+          payload.targetUserId,
+          payload.replyText,
+          payload.memoText
+        ),
+        callback
+      );
+
+    case "chat.updateMemo":
+      if (!verifyLiffToken(payload.liff_token)) {
+        return errorResponse(action, "Invalid LIFF token", "", callback);
+      }
+      return jsonResponse(
+        apiUpdateChatMemo(
+          payload.adminUserId,
+          payload.rowNumber,
+          payload.memoText
+        ),
+        callback
+      ); 
+
     default:
       return errorResponse(action, "Unknown POST action", action, callback);
   }
@@ -263,6 +297,6 @@ function getUserIdFromRequest(e, payload) {
   var body = payload || {};
   return String(
     p.user_id || p.uid || p.line_id ||
-    body.user_id || body.uid || body.line_id || body.lineId || ""
+    body.user_id || body.uid || body.line_id || body.lineId || body.adminUserId || ""
   );
 }
