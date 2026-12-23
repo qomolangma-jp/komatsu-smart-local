@@ -130,6 +130,7 @@ function handleLineWebhook(events, options) {
 
       // ★変更②：alert列に「chat」を持つ管理者へLINE通知を送信
       notifyChatAdmins_(chatRows, requestId);
+      notifyChatSenderReceipt_(chatRows, requestId);
     } catch (writeErr) {
       failed++;
       recordWebhookDiagnostic("error", "sheet.write.error", "Failed to write chat history", {
@@ -405,7 +406,7 @@ function notifyChatAdmins_(chatRows, requestId) {
     var info = loadUsersMapAndChatAdmins_();
     if (!info.chatAdminIds || info.chatAdminIds.length === 0) return;
 
-    var adminToolUrl = PropertiesService.getScriptProperties().getProperty("CHAT_ADMIN_LIFF_URL") || "";
+    var adminToolUrl = "https://liff.line.me/2011489610-RLTQpxne";
 
     chatRows.forEach(function (row) {
       var senderDisplay = (row.name && row.name !== "Nodata")
@@ -431,6 +432,37 @@ function notifyChatAdmins_(chatRows, requestId) {
       error: String(err)
     });
   }
+}
+
+/**
+ * 一般問い合わせを受け付けたユーザーへLINEで受付メッセージを送信
+ */
+function notifyChatSenderReceipt_(chatRows, requestId) {
+  var notifiedUserIds = {};
+
+  (chatRows || []).forEach(function (row) {
+    var lineId = String(row.line_id || "").trim();
+    if (!lineId || notifiedUserIds[lineId]) return;
+    notifiedUserIds[lineId] = true;
+
+    try {
+      sendChatLinePush_(
+        lineId,
+        "お問い合わせを受け付けました。\n内容を確認し、担当者より順次ご回答いたします。"
+      );
+    } catch (err) {
+      recordWebhookDiagnostic("error", "chat.sender.receipt.error", "Failed to send chat receipt", {
+        request_id: requestId || "",
+        line_id: lineId,
+        error: String(err)
+      });
+    }
+  });
+
+  recordWebhookDiagnostic("info", "chat.sender.receipt.success", "Chat receipts processed", {
+    request_id: requestId || "",
+    user_count: Object.keys(notifiedUserIds).length
+  });
 }
 
 /**
@@ -557,6 +589,13 @@ function apiReplyChatMessage(adminUserId, rowNumber, targetUserId, replyText, me
     return { ok: false, error: "INVALID_PARAMS", message: "対象行・送信先・回答内容のいずれかが不正です。" };
   }
 
+  var cache = CacheService.getScriptCache();
+  var replyLockKey = "chat.reply.lock." + targetRow + "." + targetId;
+  if (cache.get(replyLockKey)) {
+    return { ok: true, duplicate: true };
+  }
+  cache.put(replyLockKey, "1", 10);
+
   var sheet = getOrCreateSheet(
     APP_CONFIG.spreadsheets.chat,
     APP_CONFIG.sheets.chatLog,
@@ -592,8 +631,7 @@ function apiReplyChatMessage(adminUserId, rowNumber, targetUserId, replyText, me
   if (cleanMemo) {
     var memoCell = sheet.getRange(targetRow, idxMemo + 1);
     var existingMemo = String(memoCell.getValue() || "").trim();
-    var memoEntry = "[" + nowStr + " " + admin.displayName + "] " + cleanMemo;
-    memoCell.setValue(existingMemo ? (existingMemo + "\n" + memoEntry) : memoEntry);
+    memoCell.setValue(existingMemo ? (existingMemo + "\n" + cleanMemo) : cleanMemo);
   }
 
   return { ok: true };

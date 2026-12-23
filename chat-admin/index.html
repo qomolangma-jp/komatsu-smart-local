@@ -85,6 +85,7 @@
     let adminUserId = '';
     let threadsData = [];
     let selectedUserId = null;
+    const submittingReplyRows = new Set();
 
     async function initApp() {
       try {
@@ -210,7 +211,7 @@
             <textarea id="memo_${item.rowNumber}" rows="2" placeholder="例：役員会（12/15）の決定事項に基づき案内、館長に電話確認済み 等"></textarea>
 
             <div class="btn-row">
-              <button class="btn-primary" onclick="submitReply(${item.rowNumber}, '${escapeHtml(thread.userId)}')">
+              <button class="btn-primary" id="reply_btn_${item.rowNumber}" onclick="submitReply(${item.rowNumber}, '${escapeHtml(thread.userId)}')">
                 LINE回答を送信して記録
               </button>
             </div>
@@ -223,8 +224,11 @@
     }
 
     async function submitReply(rowNumber, targetUserId) {
+      if (submittingReplyRows.has(rowNumber)) return;
+
       const replyEl = document.getElementById('reply_' + rowNumber);
       const memoEl = document.getElementById('memo_' + rowNumber);
+      const buttonEl = document.getElementById('reply_btn_' + rowNumber);
       const replyText = replyEl.value.trim();
       const memoText = memoEl.value.trim();
 
@@ -237,8 +241,13 @@
         if (!proceed) return;
       }
 
+      submittingReplyRows.add(rowNumber);
       replyEl.disabled = true;
       memoEl.disabled = true;
+      if (buttonEl) {
+        buttonEl.disabled = true;
+        buttonEl.textContent = '送信中...';
+      }
 
       try {
         const liffToken = liff.getAccessToken() || '';
@@ -258,15 +267,25 @@
         const data = await res.json();
         if (!data.ok) {
           alert('送信エラー: ' + (data.message || data.error));
+          submittingReplyRows.delete(rowNumber);
           replyEl.disabled = false;
           memoEl.disabled = false;
+          if (buttonEl) {
+            buttonEl.disabled = false;
+            buttonEl.textContent = 'LINE回答を送信して記録';
+          }
           return;
         }
         await loadThreads();
       } catch (e) {
         alert('通信エラーが発生しました: ' + e.message);
+        submittingReplyRows.delete(rowNumber);
         replyEl.disabled = false;
         memoEl.disabled = false;
+        if (buttonEl) {
+          buttonEl.disabled = false;
+          buttonEl.textContent = 'LINE回答を送信して記録';
+        }
       }
     }
 
