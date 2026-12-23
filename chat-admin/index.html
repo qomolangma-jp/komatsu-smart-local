@@ -236,10 +236,12 @@
         alert('住民へ送信する回答内容を入力してください。');
         return;
       }
+      /*
       if (!memoText) {
         const proceed = confirm('「どうしてこのような回答をしたか（memo）」が未入力です。このまま送信しますか？');
         if (!proceed) return;
       }
+    */
 
       submittingReplyRows.add(rowNumber);
       replyEl.disabled = true;
