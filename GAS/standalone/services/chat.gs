@@ -72,6 +72,35 @@ function handleLineWebhook(events, options) {
           user_id: userId,
           text_length: text.length
         });
+
+      } else if (eventType === "message" && event.message && event.message.type === "image") {
+        var imgUserId = String(event.source && event.source.userId || "");
+        var imgMessageId = String(event.message.id || "");
+        var imgTs = new Date(event.timestamp || new Date().getTime());
+        var imgMemberName = getMemberNameByLineId(imgUserId);
+        var imgLineName = getLineProfileName(imgUserId);
+
+        var fileUrl = saveLineImageToDrive_(imgMessageId, imgTs, imgMemberName || imgLineName);
+        var imgText = fileUrl
+          ? "[画像受信]\n" + fileUrl
+          : "[画像受信]（※Drive保存に失敗しました）";
+
+        chatRows.push({
+          created_at: Utilities.formatDate(imgTs, "JST", "yyyy/MM/dd HH:mm:ss"),
+          line_id: imgUserId,
+          line_name: imgLineName,
+          name: imgMemberName,
+          reply: "",
+          message: imgText,
+          memo: ""
+        });
+
+        recordWebhookDiagnostic("info", "event.message.image", "Image message prepared for sheet", {
+          request_id: requestId,
+          index: index,
+          user_id: imgUserId,
+          has_url: !!fileUrl
+        });
       }
 
       if (eventType === "postback") {
@@ -701,4 +730,48 @@ function sendChatLineMulticast_(toUserIds, text) {
       messages: [{ type: "text", text: text }]
     })
   });
+}
+
+/**
+ * LINE Messaging API から画像バイナリを取得し、Google Drive へ保存してURLを返す
+ */
+function saveLineImageToDrive_(messageId, timestamp, senderName) {
+  try {
+    var token = APP_CONFIG.line && APP_CONFIG.line.channelAccessToken
+      ? String(APP_CONFIG.line.channelAccessToken).trim()
+      : "";
+    var folderId = PropertiesService.getScriptProperties().getProperty("CHAT_IMAGE_FOLDER_ID") || "";
+    if (!token || !messageId || !folderId) return "";
+
+    var url = "https://api-data.line.me/v2/bot/message/" + encodeURIComponent(messageId) + "/content";
+    var res = UrlFetchApp.fetch(url, {
+      method: "get",
+      headers: { Authorization: "Bearer " + token },
+      muteHttpExceptions: true
+    });
+
+    if (res.getResponseCode() !== 200) {
+      recordWebhookDiagnostic("error", "chat.image.fetch.error", "Failed to fetch LINE image", {
+        code: res.getResponseCode(),
+        message_id: messageId
+      });
+      return "";
+    }
+
+    var blob = res.getBlob();
+    var dateStr = Utilities.formatDate(timestamp || new Date(), "JST", "yyyyMMdd_HHmmss");
+    var safeName = String(senderName || "user").replace(/[\\/:*?"<>|\s]/g, "_");
+    var ext = (blob.getContentType() === "image/png") ? ".png" : ".jpg";
+    blob.setName(dateStr + "_" + safeName + "_" + messageId + ext);
+
+    var folder = DriveApp.getFolderById(folderId);
+    var file = folder.createFile(blob);
+    return file.getUrl();
+  } catch (err) {
+    recordWebhookDiagnostic("error", "chat.image.save.error", "Failed to save LINE image to Drive", {
+      message_id: messageId,
+      error: String(err)
+    });
+    return "";
+  }
 }

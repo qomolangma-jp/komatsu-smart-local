@@ -193,7 +193,7 @@
             <span>受信日時: ${escapeHtml(item.timestamp)}（行 #${item.rowNumber}）</span>
             ${statusBadge}
           </div>
-          <div class="msg-box">${escapeHtml(item.message)}</div>
+          <div class="msg-box">${linkifyMessage(item.message)}</div>
           ${replyBlock}
           ${memoBlock}
 
@@ -299,6 +299,14 @@
         .replace(/"/g, '&quot;')
         .replace(/'/g, '&#39;');
     }
+
+    function linkifyMessage(str) {
+      const escaped = escapeHtml(str);
+      return escaped.replace(
+        /(https?:\/\/[^\s<]+)/g,
+        '<a href="$1" target="_blank" rel="noopener noreferrer" style="color:#2563eb;text-decoration:underline;">画像・リンクを開く</a>'
+      );
+    }    
 
     document.getElementById('reloadBtn').addEventListener('click', loadThreads);
     document.getElementById('backBtn').addEventListener('click', () => {
