@@ -814,6 +814,59 @@ function apiGetChatThreads(adminUserId) {
   return { ok: true, adminName: admin.displayName, threads: threads };
 }
 
+function apiGetChatImage(adminUserId, rowNumber, imageId) {
+  var info = loadUsersMapAndChatAdmins_();
+  var admin = info.userMap[String(adminUserId || "").trim()];
+  if (!admin || !admin.isChatAdmin) {
+    return { ok: false, error: "FORBIDDEN", message: "画像を表示する権限がありません。" };
+  }
+
+  var targetRow = Number(rowNumber);
+  if (!Number.isInteger(targetRow) || targetRow < 2) {
+    return { ok: false, error: "INVALID_PARAMS", message: "対象行が不正です。" };
+  }
+  var sheet = getOrCreateSheet(
+    APP_CONFIG.spreadsheets.chat,
+    APP_CONFIG.sheets.chatLog,
+    ["created_at", "line_id", "line_name", "name", "reply", "message", "memo"]
+  );
+  if (targetRow > sheet.getLastRow()) {
+    return { ok: false, error: "NOT_FOUND", message: "画像が見つかりません。" };
+  }
+  var headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getDisplayValues()[0];
+  var messageColumn = headers.indexOf("message") + 1;
+  if (!messageColumn) throw new Error("Chat sheet message column is missing");
+  var message = String(sheet.getRange(targetRow, messageColumn).getValue() || "");
+  var match = message.match(/^\[画像受信\]\r?\nhttps:\/\/drive\.google\.com\/file\/d\/([A-Za-z0-9_-]+)\/view(?:\?[^\s]*)?(?:\s|$)/);
+  if (!match) return { ok: false, error: "NOT_FOUND", message: "画像が見つかりません。" };
+  if (match[1] !== String(imageId || "")) {
+    return { ok: false, error: "ROW_MISMATCH", message: "対象の画像が変更されました。画面を更新してください。" };
+  }
+
+  var folderId = String(PropertiesService.getScriptProperties().getProperty("CHAT_IMAGE_FOLDER_ID") || "").trim();
+  if (!folderId) throw new Error("CHAT_IMAGE_FOLDER_ID is missing");
+  var file = DriveApp.getFileById(match[1]);
+  var parents = file.getParents();
+  var inImageFolder = false;
+  while (parents.hasNext()) {
+    if (parents.next().getId() === folderId) {
+      inImageFolder = true;
+      break;
+    }
+  }
+  if (!inImageFolder) return { ok: false, error: "FORBIDDEN", message: "画像の保存先が正しくありません。" };
+
+  var blob = file.getBlob();
+  var mimeType = String(blob.getContentType() || "").toLowerCase();
+  if (["image/jpeg", "image/png", "image/gif", "image/webp"].indexOf(mimeType) < 0) {
+    return { ok: false, error: "UNSUPPORTED_IMAGE", message: "この画像形式は表示できません。" };
+  }
+  return {
+    ok: true,
+    dataUrl: "data:" + mimeType + ";base64," + Utilities.base64Encode(blob.getBytes())
+  };
+}
+
 /**
  * [API] 管理者返答ツール：LINE返信送信 ＋ reply列（回答内容+回答日時）と memo列（回答理由）を更新
  */

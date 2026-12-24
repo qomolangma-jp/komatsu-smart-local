@@ -28,6 +28,8 @@
     .inquiry-card.replied { border-left: 4px solid #22c55e; }
     .card-meta { font-size: 12px; color: #64748b; display: flex; justify-content: space-between; margin-bottom: 6px; }
     .msg-box { font-size: 14px; line-height: 1.5; white-space: pre-wrap; word-break: break-word; background: #f8fafc; padding: 10px; border-radius: 6px; border: 1px solid #e2e8f0; }
+    .chat-image-preview { margin-top: 8px; font-size: 12px; color: #64748b; }
+    .chat-image-preview img { display: block; max-width: 100%; max-height: 480px; object-fit: contain; border-radius: 6px; }
     .reply-history { margin-top: 10px; background: #f0fdf4; border: 1px solid #bbf7d0; padding: 10px; border-radius: 6px; font-size: 13px; white-space: pre-wrap; }
     .memo-history { margin-top: 8px; background: #fffbeb; border: 1px solid #fde68a; padding: 8px 10px; border-radius: 6px; font-size: 12px; white-space: pre-wrap; color: #78350f; }
     .form-section { margin-top: 12px; padding-top: 12px; border-top: 1px dashed #cbd5e1; display: flex; flex-direction: column; gap: 8px; }
@@ -85,6 +87,7 @@
     let adminUserId = '';
     let threadsData = [];
     let selectedUserId = null;
+    let imageObserver = null;
     const submittingReplyRows = new Set();
 
     async function initApp() {
@@ -117,8 +120,16 @@
       document.getElementById('loadingView').style.display = 'none';
 
       if (!data.ok) {
-        document.getElementById('forbiddenView').style.display = 'block';
-        document.getElementById('adminInfo').textContent = 'アクセス拒否';
+        if (data.error === 'FORBIDDEN') {
+          document.getElementById('forbiddenView').style.display = 'block';
+          document.getElementById('adminInfo').textContent = 'アクセス拒否';
+        } else {
+          const loadingView = document.getElementById('loadingView');
+          loadingView.style.display = 'block';
+          loadingView.textContent = '問い合わせの取得に失敗しました: ' +
+            (data.message || (data.error && data.error.message) || '不明なエラー');
+          document.getElementById('adminInfo').textContent = '取得エラー';
+        }
         return;
       }
 
@@ -164,6 +175,17 @@
     function renderInquiries(userId) {
       const thread = threadsData.find(t => t.userId === userId);
       const area = document.getElementById('inquiriesArea');
+      if (imageObserver) imageObserver.disconnect();
+      const observer = typeof IntersectionObserver === 'function'
+        ? new IntersectionObserver(entries => {
+            entries.forEach(entry => {
+              if (!entry.isIntersecting || !entry.target.isConnected) return;
+              observer.unobserve(entry.target);
+              loadChatImage(Number(entry.target.dataset.rowNumber), entry.target.dataset.imageId, entry.target);
+            });
+          }, { root: area, rootMargin: '200px' })
+        : null;
+      imageObserver = observer;
       area.innerHTML = '';
       if (!thread) return;
 
@@ -187,6 +209,7 @@
         const memoBlock = item.memo
           ? `<div class="memo-history"><strong>【回答理由・内部メモ（memo列）】</strong>\n${escapeHtml(item.memo)}</div>`
           : '';
+        const storedImage = item.message.match(/^\[画像受信\]\r?\nhttps:\/\/drive\.google\.com\/file\/d\/([A-Za-z0-9_-]+)\/view(?:\?[^\s]*)?(?:\s|$)/);
 
         card.innerHTML = `
           <div class="card-meta">
@@ -194,6 +217,7 @@
             ${statusBadge}
           </div>
           <div class="msg-box">${linkifyMessage(item.message)}</div>
+          ${storedImage ? '<div class="chat-image-preview">画像を読み込んでいます...</div>' : ''}
           ${replyBlock}
           ${memoBlock}
 
@@ -218,9 +242,50 @@
           </div>
         `;
         area.appendChild(card);
+        const imagePreview = card.querySelector('.chat-image-preview');
+        if (imagePreview) {
+          imagePreview.dataset.rowNumber = item.rowNumber;
+          imagePreview.dataset.imageId = storedImage[1];
+          if (imageObserver) imageObserver.observe(imagePreview);
+          else loadChatImage(item.rowNumber, storedImage[1], imagePreview);
+        }
         });
 
       area.scrollTop = 0;
+    }
+
+    async function loadChatImage(rowNumber, imageId, preview) {
+      try {
+        const res = await fetch(GAS_API_URL, {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify({
+            action: 'chat.image',
+            rowNumber: rowNumber,
+            imageId: imageId,
+            liff_token: liff.getAccessToken() || ''
+          })
+        });
+        const data = await res.json();
+        if (!res.ok || !data.ok) {
+          throw new Error(data.message || (data.error && data.error.message) || '画像を取得できませんでした。');
+        }
+        if (!/^data:image\/(?:jpeg|png|gif|webp);base64,[A-Za-z0-9+/=]+$/.test(data.dataUrl || '')) {
+          throw new Error('画像データの形式が正しくありません。');
+        }
+        if (!preview.isConnected) return;
+        const image = document.createElement('img');
+        image.alt = '受信画像';
+        image.onload = () => {
+          if (preview.isConnected) preview.replaceChildren(image);
+        };
+        image.onerror = () => {
+          if (preview.isConnected) preview.textContent = '画像を表示できませんでした。';
+        };
+        image.src = data.dataUrl;
+      } catch (err) {
+        if (preview.isConnected) preview.textContent = '画像の読み込みに失敗しました: ' + err.message;
+      }
     }
 
     async function submitReply(rowNumber, targetUserId) {

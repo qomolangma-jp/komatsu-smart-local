@@ -253,19 +253,24 @@ function routePost(action, e, payload) {
     case "log":
       return jsonResponse(handleClientLog(payload), callback);
 
-    case "chat.threads":
-      if (!verifyLiffToken(payload.liff_token)) {
+    case "chat.threads": {
+      var threadsUserId = verifyChatAdminAccessToken_(payload.liff_token);
+      if (!threadsUserId) {
         return errorResponse(action, "Invalid LIFF token", "", callback);
       }
-      return jsonResponse(apiGetChatThreads(payload.adminUserId), callback);
+      payload.adminUserId = threadsUserId;
+      return jsonResponse(apiGetChatThreads(threadsUserId), callback);
+    }
 
-    case "chat.reply":
-      if (!verifyLiffToken(payload.liff_token)) {
+    case "chat.reply": {
+      var replyUserId = verifyChatAdminAccessToken_(payload.liff_token);
+      if (!replyUserId) {
         return errorResponse(action, "Invalid LIFF token", "", callback);
       }
+      payload.adminUserId = replyUserId;
       return jsonResponse(
         apiReplyChatMessage(
-          payload.adminUserId,
+          replyUserId,
           payload.rowNumber,
           payload.targetUserId,
           payload.replyText,
@@ -273,19 +278,30 @@ function routePost(action, e, payload) {
         ),
         callback
       );
+    }
 
-    case "chat.updateMemo":
-      if (!verifyLiffToken(payload.liff_token)) {
+    case "chat.updateMemo": {
+      var memoUserId = verifyChatAdminAccessToken_(payload.liff_token);
+      if (!memoUserId) {
         return errorResponse(action, "Invalid LIFF token", "", callback);
       }
+      payload.adminUserId = memoUserId;
       return jsonResponse(
         apiUpdateChatMemo(
-          payload.adminUserId,
+          memoUserId,
           payload.rowNumber,
           payload.memoText
         ),
         callback
       ); 
+    }
+
+    case "chat.image": {
+      var imageUserId = verifyChatAdminAccessToken_(payload.liff_token);
+      if (!imageUserId) return errorResponse(action, "Invalid LIFF token", "");
+      payload.adminUserId = imageUserId;
+      return jsonResponse(apiGetChatImage(imageUserId, payload.rowNumber, payload.imageId));
+    }
 
     default:
       return errorResponse(action, "Unknown POST action", action, callback);

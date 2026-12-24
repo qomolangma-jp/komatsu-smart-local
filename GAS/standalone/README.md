@@ -47,6 +47,7 @@ Set these before deployment:
 - WEBHOOK_SECRET (optional but recommended)
 - LINE_SIGNATURE_VERIFY_REQUIRED (default: false)
 - LIFF_TOKEN_VERIFY_ENABLED (true/false)
+- CHAT_ADMIN_LINE_LOGIN_CHANNEL_ID (LINE Login channel ID used by the chat admin LIFF app)
 - REGISTER_FORM_URL
 
 Attendance spreadsheet:
@@ -99,6 +100,21 @@ Chat image notifications:
   `chat.sender.receipt.error`. A group that cannot finish image processing
   reports a processing failure after five minutes. If a send succeeds but its
   completion cannot be recorded, a retry can produce a duplicate notification.
+
+Chat administrator images and authentication:
+
+- Set `CHAT_ADMIN_LINE_LOGIN_CHANNEL_ID` to the LINE Login channel ID of the
+  chat admin LIFF app (`2011489610` for the LIFF ID currently in
+  `common/app-config.js`). The LIFF app must have the `profile` scope.
+- Chat API requests verify the LINE access token and its channel with LINE,
+  then check the verified user ID for `chat` permission in the users sheet.
+  This applies regardless of `LIFF_TOKEN_VERIFY_ENABLED`. Set the property
+  before deploying the updated web app or chat administration will be unavailable.
+- Images in the configured `CHAT_IMAGE_FOLDER_ID` are returned to authorized
+  administrators as Base64 and displayed in the chat screen without changing
+  Drive sharing settings. JPEG, PNG, GIF, and WebP are supported. Images are
+  loaded as they approach the visible area; loading errors are shown in the UI.
+  Large images, network failures, or browser limitations can still prevent display.
 
 Bookroom push notification notes:
 
