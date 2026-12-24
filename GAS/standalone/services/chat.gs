@@ -775,3 +775,12 @@ function saveLineImageToDrive_(messageId, timestamp, senderName) {
     return "";
   }
 }
+
+function authorizeChatImageDrive() {
+  var folderId = PropertiesService.getScriptProperties().getProperty("CHAT_IMAGE_FOLDER_ID");
+  if (!folderId) throw new Error("CHAT_IMAGE_FOLDER_ID が未設定です");
+
+  var file = DriveApp.getFolderById(folderId)
+    .createFile("chat-drive-permission-test.txt", "Drive permission test");
+  Logger.log(file.getUrl());
+}
