@@ -16,8 +16,20 @@ function handleLineWebhook(events, options) {
   }
 
   var chatRows = [];
+  var imageNotifications = [];
+  var imageQueueAvailable = true;
   var processed = 0;
   var failed = 0;
+
+  try {
+    registerChatImageNotifications_(safeEvents);
+  } catch (queueErr) {
+    imageQueueAvailable = false;
+    recordWebhookDiagnostic("error", "chat.image.queue.error", "Failed to queue image notifications; sending separately", {
+      request_id: requestId,
+      error: String(queueErr)
+    });
+  }
 
   safeEvents.forEach(function (event, index) {
     var eventType = String(event && event.type || "");
@@ -92,7 +104,8 @@ function handleLineWebhook(events, options) {
           name: imgMemberName,
           reply: "",
           message: imgText,
-          memo: ""
+          memo: "",
+          image_message_id: imgMessageId
         });
 
         recordWebhookDiagnostic("info", "event.message.image", "Image message prepared for sheet", {
@@ -110,6 +123,12 @@ function handleLineWebhook(events, options) {
       processed++;
     } catch (eventErr) {
       failed++;
+      if (eventType === "message" && event.message && event.message.type === "image" && imageQueueAvailable) {
+        imageNotifications.push({
+          image_message_id: String(event.message.id || ""),
+          message: "[画像受信]（※画像の処理に失敗しました）"
+        });
+      }
       recordWebhookDiagnostic("error", "event.error", "Event handling failed", {
         request_id: requestId,
         index: index,
@@ -158,10 +177,16 @@ function handleLineWebhook(events, options) {
       });
 
       // ★変更②：alert列に「chat」を持つ管理者へLINE通知を送信
-      notifyChatAdmins_(chatRows, requestId);
-      notifyChatSenderReceipt_(chatRows, requestId);
+      var immediateRows = imageQueueAvailable ? chatRows.filter(function (row) {
+        return !row.image_message_id;
+      }) : chatRows;
+      notifyChatAdmins_(immediateRows, requestId);
+      notifyChatSenderReceipt_(immediateRows, requestId);
     } catch (writeErr) {
       failed++;
+      chatRows.forEach(function (row) {
+        if (row.image_message_id) row.message += "\n（※チャット履歴の保存に失敗しました）";
+      });
       recordWebhookDiagnostic("error", "sheet.write.error", "Failed to write chat history", {
         request_id: requestId,
         rows_to_write: chatRows.length,
@@ -174,6 +199,20 @@ function handleLineWebhook(events, options) {
     recordWebhookDiagnostic("info", "sheet.write.skip", "No text message rows to save", {
       request_id: requestId
     });
+  }
+
+  if (imageQueueAvailable) {
+    imageNotifications = imageNotifications.concat(chatRows.filter(function (row) {
+      return !!row.image_message_id;
+    }));
+    try {
+      completeChatImageNotifications_(imageNotifications);
+    } catch (completeErr) {
+      recordWebhookDiagnostic("error", "chat.image.queue.complete.error", "Failed to complete image notifications", {
+        request_id: requestId,
+        error: String(completeErr)
+      });
+    }
   }
 
   return {
@@ -432,8 +471,9 @@ function loadUsersMapAndChatAdmins_() {
  */
 function notifyChatAdmins_(chatRows, requestId) {
   try {
+    if (!chatRows || chatRows.length === 0) return true;
     var info = loadUsersMapAndChatAdmins_();
-    if (!info.chatAdminIds || info.chatAdminIds.length === 0) return;
+    if (!info.chatAdminIds || info.chatAdminIds.length === 0) return true;
 
     var adminToolUrl = "https://liff.line.me/2011489610-RLTQpxne";
 
@@ -455,11 +495,13 @@ function notifyChatAdmins_(chatRows, requestId) {
       admin_count: info.chatAdminIds.length,
       message_count: chatRows.length
     });
+    return true;
   } catch (err) {
     recordWebhookDiagnostic("error", "chat.admin.notify.error", "Failed to notify chat admins", {
       request_id: requestId || "",
       error: String(err)
     });
+    return false;
   }
 }
 
@@ -468,6 +510,7 @@ function notifyChatAdmins_(chatRows, requestId) {
  */
 function notifyChatSenderReceipt_(chatRows, requestId) {
   var notifiedUserIds = {};
+  var success = true;
 
   (chatRows || []).forEach(function (row) {
     var lineId = String(row.line_id || "").trim();
@@ -480,6 +523,7 @@ function notifyChatSenderReceipt_(chatRows, requestId) {
         "お問い合わせを受け付けました。\n内容を確認し、担当者より順次ご回答いたします。"
       );
     } catch (err) {
+      success = false;
       recordWebhookDiagnostic("error", "chat.sender.receipt.error", "Failed to send chat receipt", {
         request_id: requestId || "",
         line_id: lineId,
@@ -488,10 +532,182 @@ function notifyChatSenderReceipt_(chatRows, requestId) {
     }
   });
 
-  recordWebhookDiagnostic("info", "chat.sender.receipt.success", "Chat receipts processed", {
-    request_id: requestId || "",
-    user_count: Object.keys(notifiedUserIds).length
+  if (success && Object.keys(notifiedUserIds).length > 0) {
+    recordWebhookDiagnostic("info", "chat.sender.receipt.success", "Chat receipts processed", {
+      request_id: requestId || "",
+      user_count: Object.keys(notifiedUserIds).length
+    });
+  }
+  return success;
+}
+
+var CHAT_IMAGE_QUEUE_SHEET = "chat_image_notification_queue";
+var CHAT_IMAGE_QUEUE_HEADERS = [
+  "line_id", "line_name", "name", "last_received_ms", "items",
+  "closed", "admin_sent", "receipt_sent"
+];
+var CHAT_IMAGE_GROUP_WINDOW_MS = 10000;
+var CHAT_IMAGE_PENDING_TIMEOUT_MS = 300000;
+
+function getChatImageQueueSheet_() {
+  var sheet = getOrCreateSheet(APP_CONFIG.spreadsheets.chat, CHAT_IMAGE_QUEUE_SHEET, CHAT_IMAGE_QUEUE_HEADERS);
+  var headers = sheet.getRange(1, 1, 1, CHAT_IMAGE_QUEUE_HEADERS.length).getDisplayValues()[0];
+  if (headers.join("|") !== CHAT_IMAGE_QUEUE_HEADERS.join("|")) {
+    throw new Error("Invalid chat image notification queue headers");
+  }
+  return sheet;
+}
+
+function registerChatImageNotifications_(events) {
+  var images = events.filter(function (event) {
+    return event && event.type === "message" && event.message && event.message.type === "image";
   });
+  if (images.length === 0) return;
+
+  var lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    var sheet = getChatImageQueueSheet_();
+    var rows = sheet.getLastRow() > 1
+      ? sheet.getRange(2, 1, sheet.getLastRow() - 1, CHAT_IMAGE_QUEUE_HEADERS.length).getValues()
+      : [];
+    var now = Date.now();
+
+    images.forEach(function (event) {
+      var id = String(event.message.id || "");
+      var userId = String(event.source && event.source.userId || "");
+      if (!id) throw new Error("Image message ID is missing");
+      var target = null;
+      var emptyIndex = -1;
+      var duplicate = false;
+
+      rows.forEach(function (row, index) {
+        if (!row[4]) {
+          if (emptyIndex < 0) emptyIndex = index;
+          return;
+        }
+        var items = JSON.parse(String(row[4]));
+        if (items.some(function (item) { return item.id === id; })) duplicate = true;
+        if (userId && !row[5] && String(row[0]) === userId &&
+            now - Number(row[3]) <= CHAT_IMAGE_GROUP_WINDOW_MS) {
+          target = row;
+        }
+      });
+      if (duplicate) return;
+      if (!target) {
+        target = [userId, "", "", now, "[]", false, false, false];
+        if (emptyIndex >= 0) rows[emptyIndex] = target;
+        else rows.push(target);
+      }
+      var items = JSON.parse(String(target[4]));
+      items.push({ id: id, message: null });
+      target[3] = now;
+      target[4] = JSON.stringify(items);
+    });
+
+    if (rows.length) {
+      sheet.getRange(2, 1, rows.length, CHAT_IMAGE_QUEUE_HEADERS.length).setValues(rows);
+      SpreadsheetApp.flush();
+    }
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function completeChatImageNotifications_(notifications) {
+  if (!notifications.length) return;
+  var lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    var sheet = getChatImageQueueSheet_();
+    var rows = sheet.getLastRow() > 1
+      ? sheet.getRange(2, 1, sheet.getLastRow() - 1, CHAT_IMAGE_QUEUE_HEADERS.length).getValues()
+      : [];
+    notifications.forEach(function (notification) {
+      var found = false;
+      rows.forEach(function (row) {
+        if (!row[4]) return;
+        var items = JSON.parse(String(row[4]));
+        items.forEach(function (item) {
+          if (item.id === notification.image_message_id && !row[5]) {
+            item.message = notification.message;
+            if (notification.line_name) row[1] = notification.line_name;
+            if (notification.name) row[2] = notification.name;
+            found = true;
+          }
+        });
+        row[4] = JSON.stringify(items);
+      });
+      if (!found) throw new Error("Pending image notification not found: " + notification.image_message_id);
+    });
+    if (rows.length) {
+      sheet.getRange(2, 1, rows.length, CHAT_IMAGE_QUEUE_HEADERS.length).setValues(rows);
+      SpreadsheetApp.flush();
+    }
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/**
+ * Run using an installable time-driven trigger, once per minute.
+ */
+function processPendingChatImageNotifications() {
+  var lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    var sheet = getChatImageQueueSheet_();
+    if (sheet.getLastRow() < 2) return;
+    var rows = sheet.getRange(2, 1, sheet.getLastRow() - 1, CHAT_IMAGE_QUEUE_HEADERS.length).getValues();
+    var now = Date.now();
+
+    for (var i = rows.length - 1; i >= 0; i--) {
+      var row = rows[i];
+      var rowNumber = i + 2;
+      if (!row[4]) continue;
+      if (!row[5] && now - Number(row[3]) <= CHAT_IMAGE_GROUP_WINDOW_MS) continue;
+
+      var items = JSON.parse(String(row[4]));
+      var pending = items.some(function (item) { return item.message === null; });
+      if (pending && now - Number(row[3]) < CHAT_IMAGE_PENDING_TIMEOUT_MS) continue;
+      if (pending) {
+        items.forEach(function (item) {
+          if (item.message === null) item.message = "[画像受信]（※画像の処理が完了しませんでした）";
+        });
+        sheet.getRange(rowNumber, 5).setValue(JSON.stringify(items));
+        recordWebhookDiagnostic("error", "chat.image.queue.timeout", "Image processing did not complete", {
+          line_id: String(row[0] || "")
+        });
+      }
+      if (!row[5]) {
+        sheet.getRange(rowNumber, 6).setValue(true);
+        SpreadsheetApp.flush();
+      }
+
+      var notification = {
+        line_id: String(row[0] || ""),
+        line_name: String(row[1] || ""),
+        name: String(row[2] || ""),
+        message: items.map(function (item) { return item.message; }).join("\n\n")
+      };
+      if (!row[6] && notifyChatAdmins_([notification], "")) {
+        sheet.getRange(rowNumber, 7).setValue(true);
+        SpreadsheetApp.flush();
+        row[6] = true;
+      }
+      if (!row[7] && notifyChatSenderReceipt_([notification], "")) {
+        sheet.getRange(rowNumber, 8).setValue(true);
+        SpreadsheetApp.flush();
+        row[7] = true;
+      }
+      if (row[6] && row[7]) {
+        sheet.getRange(rowNumber, 1, 1, CHAT_IMAGE_QUEUE_HEADERS.length).clearContent();
+        SpreadsheetApp.flush();
+      }
+    }
+  } finally {
+    lock.releaseLock();
+  }
 }
 
 /**

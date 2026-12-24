@@ -80,6 +80,26 @@ Webhook notes:
 - In GAS Web App, request headers may be unavailable depending on runtime/route.
    Keep LINE_SIGNATURE_VERIFY_REQUIRED=false unless you confirmed X-Line-Signature is readable.
 
+Chat image notifications:
+
+- Set `CHAT_IMAGE_FOLDER_ID` to the Drive folder ID, and authorize Drive access
+  for the web app's execution account.
+- Create an installable time-driven trigger for
+  `processPendingChatImageNotifications`, running every minute. Create it using
+  an account with access to the chat spreadsheet and permission to send LINE
+  messages. Without this trigger, image notifications remain queued.
+- Images received from the same user within 10 seconds are saved separately but
+  sent as one administrator notification and one sender receipt. Notifications
+  wait until the group is complete and the trigger runs, so they may be delayed
+  by a minute or longer. Text notifications are unchanged.
+- Pending notifications are stored in the `chat_image_notification_queue` tab
+  of the chat spreadsheet. Do not edit that tab while notifications are pending.
+  Failed sends are retried by the next trigger run; check `webhook_log` for
+  `chat.image.queue.*`, `chat.admin.notify.error`, and
+  `chat.sender.receipt.error`. A group that cannot finish image processing
+  reports a processing failure after five minutes. If a send succeeds but its
+  completion cannot be recorded, a retry can produce a duplicate notification.
+
 Bookroom push notification notes:
 
 - Reservation submit now sends a receipt message to applicant and approval request to admins.
