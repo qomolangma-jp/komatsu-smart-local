@@ -19,11 +19,6 @@
       liffId: "2011489610-IM9eN1yu",
       gasUrl: SHARED_GAS_URL
     },
-    safetycheck: {
-      liffId: "2011489610-RZBPRM9X",
-      gasUrl: SHARED_GAS_URL,
-      gatewayUrl: ""
-    },
     chatAdmin: {
       liffId: "2011489610-RLTQpxne",
       gasUrl: SHARED_GAS_URL,
