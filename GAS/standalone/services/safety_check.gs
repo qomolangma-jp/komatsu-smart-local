@@ -197,6 +197,18 @@ function handleSafetyCheckDebug(input) {
 }
 
 function handleSafetyCheckRegister(payload) {
+  var lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    var result = registerSafetyMember_(payload);
+    SpreadsheetApp.flush();
+    return result;
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function registerSafetyMember_(payload) {
   var lineId = String(payload && payload.line_id ? payload.line_id : payload && payload.lineId ? payload.lineId : '').trim();
   var name = String(payload && payload.name ? payload.name : '').trim();
   var groupName = String(payload && payload.group ? payload.group : payload && payload.group_name ? payload.group_name : '').trim();
@@ -208,6 +220,9 @@ function handleSafetyCheckRegister(payload) {
   if (!name || !groupName) {
     return { status: 'error', message: 'name and group are required' };
   }
+  var groupMatch = groupName.match(/^(1[0-5]|[1-9])(?:班)?$/);
+  if (!groupMatch) return { status: 'error', message: '班は1〜15で指定してください。' };
+  groupName = groupMatch[1];
 
   var sheet = getOrCreateSheet(
     APP_CONFIG.spreadsheets.member,
@@ -255,10 +270,11 @@ function handleSafetyCheckRegister(payload) {
     }
   }
 
-  var rowData = new Array(headers.length).fill('');
   if (targetRow > 0) {
-    rowData = sheet.getRange(targetRow, 1, 1, headers.length).getValues()[0];
+    return { status: 'error', message: '登録済みの情報は本人の登録画面で変更してください。' };
   }
+
+  var rowData = new Array(headers.length).fill('');
 
   if (map['line_id'] !== undefined) {
     rowData[map['line_id']] = lineId;
@@ -275,11 +291,7 @@ function handleSafetyCheckRegister(payload) {
   rowData[map['status']] = 'ok';
   rowData[map['updated_at']] = new Date();
 
-  if (targetRow > 0) {
-    sheet.getRange(targetRow, 1, 1, headers.length).setValues([rowData]);
-  } else {
-    sheet.appendRow(rowData);
-  }
+  sheet.appendRow(rowData);
 
   appendSafetyAccessLog({
     surveyId: String(payload && payload.survey_id ? payload.survey_id : ''),

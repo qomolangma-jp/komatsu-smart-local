@@ -29,10 +29,14 @@ function verifyLiffToken(token) {
 }
 
 function verifyChatAdminAccessToken_(token) {
+  return verifyLineAccessToken_(token, "CHAT_ADMIN_LINE_LOGIN_CHANNEL_ID");
+}
+
+function verifyLineAccessToken_(token, channelProperty) {
   var accessToken = String(token || "").trim();
   if (!accessToken) return "";
-  var channelId = APP_CONFIG.getRequired("CHAT_ADMIN_LINE_LOGIN_CHANNEL_ID");
-  if (!/^\d+$/.test(channelId)) throw new Error("CHAT_ADMIN_LINE_LOGIN_CHANNEL_ID is invalid");
+  var channelId = APP_CONFIG.getRequired(channelProperty);
+  if (!/^\d+$/.test(channelId)) throw new Error(channelProperty + " is invalid");
 
   var verification;
   try {

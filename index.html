@@ -97,6 +97,18 @@
       color: #fff;
     }
     .content { padding: 18px 15px 22px; }
+    .family-panel { margin-top: 24px; padding: 16px; border: 1px solid #cbd5e1; border-radius: 16px; background: #f8fafc; }
+    .family-panel h2 { font-size: 1rem; margin: 0 0 8px; }
+    .family-panel p, .family-panel li { font-size: .9rem; line-height: 1.6; }
+    .family-panel button { margin-top: 10px; }
+    .family-panel .date-selects { display: flex; gap: 8px; }
+    .family-panel .date-selects select { min-width: 0; }
+    .family-warning { color: #b45309; font-weight: bold; }
+    .family-error { color: #b91c1c; }
+    .family-child { border-top: 1px solid #cbd5e1; padding: 8px 0; }
+    .family-child button { width: auto; margin: 4px 8px 0 0; padding: 8px 14px; }
+    .distribution-link { display: block; padding: 12px; margin-top: 16px; border-radius: 14px; text-align: center; background: #0a6eb8; color: white; font-weight: bold; }
+    .distribution-link[hidden] { display: none; }
     label { display: block; margin-top: 22px; font-weight: 800; color: #334155; }
     .under-label{ font-size: 0.9em; margin-top: 5px; }
     .row-flex { display: flex; gap: 10px; }
@@ -379,11 +391,38 @@
       <button type="button" id="submitBtn" onclick="submitData()">登録する</button>
       <div id="status"></div>
     </form>
+    <a id="distributionLink" class="distribution-link" href="./distribution/" hidden>配布物不要者一覧</a>
+    <section id="familySettings" class="family-panel" hidden>
+      <h2>家族設定</h2>
+      <p>連携コードを同じ世帯の方に直接共有してください。有効期限は10分、1回限りです。</p>
+      <button type="button" id="inviteCreate">連携コードを発行</button>
+      <label for="inviteCodeOut">発行したコード</label>
+      <input id="inviteCodeOut" type="text" readonly>
+      <label for="inviteCodeIn">受け取ったコード</label>
+      <input id="inviteCodeIn" type="text" autocomplete="off">
+      <button type="button" id="inviteJoin">家族と連携</button>
+      <p id="familyMembers"></p>
+      <p id="familyWarning" class="family-warning" hidden>世帯内で配布希望が異なります。紙の配布についてご確認ください。</p>
+      <h2>子供会名簿</h2>
+      <div id="childrenList"></div>
+      <label for="childName">氏名</label>
+      <input id="childName" type="text" maxlength="100">
+      <label for="birthYear">生年月日</label>
+      <div class="date-selects">
+        <select id="birthYear" aria-label="生年"></select>
+        <select id="birthMonth" aria-label="生月"></select>
+        <select id="birthDay" aria-label="生日"></select>
+      </div>
+      <button type="button" id="childSave">子供を追加</button>
+      <button type="button" id="childCancel" hidden>編集をキャンセル</button>
+      <p id="familyStatus" role="status"></p>
+    </section>
     </div>
   </div>
 
   <script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
   <script src="./common/app-config.js"></script>
+  <script src="./common/family-settings.js"></script>
   <script>
     // ※ ご自身の公開URLに変更してください
 
@@ -478,7 +517,8 @@
 
       const badgeClassByRole = {
         '役員': 'officer',
-        '班長': 'leader'
+        '班長': 'leader',
+        'マスター': 'leader'
       };
 
       const badgesHtml = uniqueValues
@@ -605,13 +645,11 @@
         overlay.classList.add('visible');
         const profile = await liff.getProfile();
         
-        // GASから既存データを取得
-        const response = await fetch(`${GAS_URL}?line_id=${profile.userId}`);
-        const result = await response.json();
+        const self = await FamilySettings.request(GAS_URL, liff.getAccessToken(), 'member_self_get');
+        const result = self.profile || {};
 
         // 取得したデータをフォームに自動反映
-        console.log("GAS取得データ:", result); // ← 開発者ツールで確認
-        if (result) {
+        if (self.registered) {
           Object.keys(result).forEach(key => {
             const elements = document.getElementsByName(key);
             if (elements.length > 0) {
@@ -627,7 +665,9 @@
             }
           });
 
-          renderOfficerBadges(result.officer);
+          renderOfficerBadges(result.role);
+          document.getElementById('distributionLink').hidden = !self.can_view_distribution;
+          await FamilySettings.init(GAS_URL, () => liff.getAccessToken());
         } else {
           renderOfficerBadges('');
         }
@@ -680,7 +720,7 @@
           liff_token: isLocalEnvironment() ? "LOCAL_TEST_TOKEN" : (liff.getAccessToken() || "")
         };
 
-        const formElements = document.querySelectorAll('input[name], select[name], textarea[name]');
+        const formElements = form.querySelectorAll('input[name], select[name], textarea[name]');
         formElements.forEach(el => {
           const name = el.name;
           if (el.type === 'radio') {
@@ -724,7 +764,7 @@
           } else {
             showModal({
               title: '送信エラー',
-              message: 'エラーが発生しました: ' + result.message,
+              message: 'エラーが発生しました: ' + (result.message || (result.error && (result.error.details || result.error.message)) || '不明なエラー'),
               type: 'error'
             });
           }

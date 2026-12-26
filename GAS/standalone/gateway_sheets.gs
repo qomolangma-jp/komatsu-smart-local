@@ -32,7 +32,7 @@ function resolveSheetNameWithFallback(spreadsheetId, requestedSheetName) {
     pushCandidate(name === "users" ? "名簿" : "users");
   } else if (name === "booklist" || name === "予約台帳") {
     pushCandidate(name === "booklist" ? "予約台帳" : "booklist");
-  } else {
+  } else if (name !== APP_CONFIG.sheets.children && name !== APP_CONFIG.sheets.distributionHistory) {
     pushCandidate("users");
     pushCandidate("名簿");
     pushCandidate("booklist");

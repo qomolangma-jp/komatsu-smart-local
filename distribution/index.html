@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>配布物不要者一覧</title>
+  <link rel="stylesheet" href="../common/app-shell.css">
+  <script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
+  <script src="../common/app-config.js"></script>
+  <script src="../common/family-settings.js"></script>
+  <style>
+    .distribution-controls { display: flex; flex-wrap: wrap; gap: 12px; align-items: end; }
+    .distribution-controls label { display: grid; gap: 4px; font-size: .9rem; }
+    select, input, button { font: inherit; padding: 9px; }
+    .distribution-item { margin-top: 12px; }
+    .distribution-item p { margin: 6px 0; }
+    .review { color: #b45309; font-weight: bold; }
+    .error { color: #b91c1c; white-space: pre-wrap; }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body class="app-page">
+  <main class="app-shell app-shell--desktop">
+    <header class="app-header">
+      <div class="app-header__brand">
+        <img src="../common/logo_square.jpg" alt="" class="app-header__logo">
+        <div class="app-header__brand-text"><div class="app-header__brand-title">小松</div><div class="app-header__brand-sub">Smart自治PJ</div></div>
+      </div>
+    </header>
+    <section class="app-toolbar"><div class="app-toolbar__inner"><h1 class="app-toolbar__title">配布物不要者一覧</h1></div></section>
+    <section class="app-screen">
+      <p id="status" role="status">認証を確認しています…</p>
+      <div id="content" class="app-section" hidden>
+        <div class="app-card distribution-controls">
+          <label id="groupControl" hidden>班
+            <select id="group"><option value="">全班</option></select>
+          </label>
+          <label>並び順
+            <select id="sort"><option value="kana_2nd">姓のカナ順</option><option value="address">住所順</option></select>
+          </label>
+          <button type="button" id="reload">更新</button>
+        </div>
+        <p id="summary"></p>
+        <div id="households"></div>
+        <div id="confirmPanel" class="app-card" hidden>
+          <h2>月次確定</h2>
+          <p>確定済みの月は上書きされません。</p>
+          <div class="distribution-controls">
+            <label>対象月<input id="month" type="month"></label>
+            <label>備考<input id="note" type="text"></label>
+            <button type="button" id="confirm">確定する</button>
+          </div>
+          <p id="confirmStatus" role="status"></p>
+        </div>
+      </div>
+    </section>
+  </main>
+  <script>
+    const config = AppConfig.getRequiredPageConfig('distribution');
+    const el = id => document.getElementById(id);
+    const api = (action, fields) => FamilySettings.request(config.gasUrl, liff.getAccessToken(), action, fields);
+    for (let group = 1; group <= 15; group++) {
+      const option = document.createElement('option');
+      option.value = String(group);
+      option.textContent = `${group}班`;
+      el('group').appendChild(option);
+    }
+
+    function render(data) {
+      el('groupControl').hidden = data.role !== 'master';
+      el('confirmPanel').hidden = data.role !== 'master';
+      el('summary').textContent = `削減 ${data.total_reduction} 世帯（登録者数を表示）`;
+      const list = el('households');
+      list.replaceChildren();
+      if (!data.households.length) {
+        list.textContent = '該当する世帯はありません。';
+        return;
+      }
+      data.households.forEach(household => {
+        const card = document.createElement('article');
+        card.className = 'app-card distribution-item';
+        const heading = document.createElement('strong');
+        heading.textContent = `${household.group}班 ${household.name || '氏名未設定'}`;
+        const address = document.createElement('p');
+        address.textContent = `住所: ${household.address || '未設定'} / 登録者: ${household.member_count}人`;
+        const flag = document.createElement('p');
+        flag.textContent = household.needs_review ? '要確認（紙配布あり）' : '紙不要（削減1部）';
+        if (household.needs_review) flag.className = 'review';
+        card.append(heading, address, flag);
+        list.appendChild(card);
+      });
+    }
+
+    async function load() {
+      el('reload').disabled = true;
+      el('group').disabled = true;
+      el('sort').disabled = true;
+      el('status').textContent = '読み込み中…';
+      el('status').className = '';
+      try {
+        const result = await api('distribution_list', { group: el('group').value, sort: el('sort').value });
+        render(result);
+        el('content').hidden = false;
+        el('status').textContent = '';
+      } catch (error) {
+        el('content').hidden = true;
+        el('status').className = 'error';
+        el('status').textContent = error.message || '取得に失敗しました。';
+      } finally {
+        el('reload').disabled = false;
+        el('group').disabled = false;
+        el('sort').disabled = false;
+      }
+    }
+
+    el('reload').addEventListener('click', load);
+    el('group').addEventListener('change', load);
+    el('sort').addEventListener('change', load);
+    el('confirm').addEventListener('click', async () => {
+      const month = el('month').value;
+      if (!month || !window.confirm(`${month} の削減部数を確定しますか？`)) return;
+      el('confirm').disabled = true;
+      try {
+        const result = await api('distribution_confirm', { target_month: month, note: el('note').value });
+        el('confirmStatus').className = '';
+        el('confirmStatus').textContent = `${result.target_month}: ${result.total_reduction}部${result.already_confirmed ? '（確定済み）' : 'を確定しました'}`;
+      } catch (error) {
+        el('confirmStatus').className = 'error';
+        el('confirmStatus').textContent = error.message || '確定に失敗しました。';
+      } finally {
+        el('confirm').disabled = false;
+      }
+    });
+
+    async function init() {
+      try {
+        const parts = new Intl.DateTimeFormat('en', { timeZone: 'Asia/Tokyo', year: 'numeric', month: '2-digit' }).formatToParts(new Date());
+        el('month').value = `${parts.find(part => part.type === 'year').value}-${parts.find(part => part.type === 'month').value}`;
+        await liff.init({ liffId: config.liffId });
+        if (!liff.isLoggedIn()) {
+          liff.login({ redirectUri: window.location.href });
+          return;
+        }
+        await load();
+      } catch (error) {
+        el('status').className = 'error';
+        el('status').textContent = error.message || '初期化に失敗しました。';
+      }
+    }
+    init();
+  </script>
+</body>
+</html>

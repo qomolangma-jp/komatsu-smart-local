@@ -6,6 +6,10 @@
       liffId: "2011489610-3P5OEF1C",
       gasUrl: SHARED_GAS_URL
     },
+    distribution: {
+      liffId: "2011489610-3P5OEF1C",
+      gasUrl: SHARED_GAS_URL
+    },
     bookroom: {
       liffId: "2011489610-2trNDx6c",
       gasUrl: SHARED_GAS_URL

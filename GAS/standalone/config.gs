@@ -40,6 +40,8 @@ var APP_CONFIG = (function buildConfig() {
     },
     sheets: {
       memberMain: get("SHEET_MEMBER_MAIN", "users"),
+      children: get("SHEET_CHILDREN", "children"),
+      distributionHistory: get("SHEET_DISTRIBUTION_HISTORY", "distribution_history"),
       bookroomMain: get("SHEET_BOOKROOM_MAIN", "booklist"),
       chatLog: get("SHEET_CHAT_LOG", "chat"),
       webhookLog: get("SHEET_WEBHOOK_LOG", "webhook_log"),

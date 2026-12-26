@@ -117,92 +117,50 @@ function handleMemberProfileGet(input) {
   return {};
 }
 
-function handleMemberProfileUpsert(payload) {
-  var lineId = String(payload.line_id || "").trim();
-  if (!lineId) {
-    return { status: "error", message: "line_id is required" };
-  }
-
-  var sheet = getSheetOrThrow(APP_CONFIG.spreadsheets.member, APP_CONFIG.sheets.memberMain);
-  var values = sheet.getDataRange().getDisplayValues();
-
-  if (values.length === 0) {
-    var defaultHeader = ["created_at", "line_id", "line_name", "name_1st", "name_2nd", "status", "updated_at"];
-    sheet.appendRow(defaultHeader);
-    values = [defaultHeader];
-  }
-
-  var headers = values[0].map(function (h) { return String(h || "").trim(); });
-  var map = buildHeaderIndexMap(headers);
-
-  function ensureColumn(colName) {
-    var key = String(colName || "").trim();
-    if (!key) return;
-    var normalizedKey = key.toLowerCase();
-    if (map[normalizedKey] !== undefined) return;
-
-    if (normalizedKey === "created_at") {
-      headers.unshift(key);
-    } else {
-      headers.push(key);
+function handleMemberProfileUpsert(payload, lineId) {
+  if (!lineId) throw new Error("Authentication required");
+  var editable = ["line_name", "name_1st", "name_2nd", "kana_1st", "kana_2nd", "group", "address", "is_digital", "other"];
+  var categories = ["公民館", "自主防災会", "青壮年部", "婦人部", "民生委員", "老人会", "神社奉賛会"];
+  var lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    var table = readMemberTable_();
+    var member = findMember_(table, lineId, false);
+    if (member && member.status && member.status.toLowerCase() === "ng") throw new Error("Account suspended");
+    if (member && member.family_id && payload.group !== undefined && String(payload.group).trim() !== member.group) {
+      throw new Error("世帯設定後の班変更は管理者にお問い合わせください。");
     }
-
-    map = buildHeaderIndexMap(headers);
-    var headerRowIndex = sheet.getLastRow() > 0 ? 1 : 0;
-    if (headerRowIndex === 1) {
-      sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
-    } else {
-      sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
-    }
-  }
-
-  ensureColumn("created_at");
-  Object.keys(payload).forEach(function (k) {
-    if (k === "action" || k === "liff_token") return;
-    ensureColumn(k);
-  });
-  ensureColumn("updated_at");
-
-  var targetRow = -1;
-  var idCol = map["line_id"];
-  var lastRow = sheet.getLastRow();
-
-  if (idCol !== undefined && lastRow >= 2) {
-    var idValues = sheet.getRange(2, idCol + 1, lastRow - 1, 1).getDisplayValues();
-    for (var i = 0; i < idValues.length; i++) {
-      if (String(idValues[i][0] || "").trim() === lineId) {
-        targetRow = i + 2;
-        break;
+    if (payload.group !== undefined && !/^(?:[1-9]|1[0-5])$/.test(String(payload.group).trim())) throw new Error("Invalid group");
+    if (payload.is_digital !== undefined && ["1", "2", "3"].indexOf(String(payload.is_digital)) < 0) throw new Error("Invalid delivery preference");
+    var row = member ? table.sheet.getRange(member._row, 1, 1, table.headers.length).getValues()[0] : new Array(table.headers.length).fill("");
+    editable.forEach(function (key) {
+      if (Object.prototype.hasOwnProperty.call(payload, key)) {
+        var value = String(payload[key] || "").trim();
+        if (/^[=+\-@]/.test(value)) throw new Error("Invalid input: " + key);
+        row[table.map[key]] = value;
       }
+    });
+    if (payload.role !== undefined) {
+      var selected = splitRoles_(payload.role);
+      if (selected.some(function (role) { return categories.indexOf(role) < 0; })) throw new Error("Invalid category");
+      var preserved = member ? splitRoles_(member.role).filter(function (role) { return categories.indexOf(role) < 0; }) : [];
+      row[table.map.role] = preserved.concat(selected).join(", ");
     }
-  }
-
-  var rowData = new Array(headers.length).fill("");
-  if (targetRow > 0) {
-    rowData = sheet.getRange(targetRow, 1, 1, headers.length).getValues()[0];
-  }
-
-  Object.keys(payload).forEach(function (k) {
-    if (k === "action" || k === "liff_token") return;
-    var idx = map[k.toLowerCase()];
-    if (idx === undefined) return;
-    rowData[idx] = payload[k];
-  });
-
-  if (map["created_at"] !== undefined) {
-    if (targetRow <= 0 || String(rowData[map["created_at"]] || "").trim() === "") {
-      rowData[map["created_at"]] = new Date();
+    if (!String(row[table.map.name_2nd] || "").trim() || !String(row[table.map.name_1st] || "").trim() ||
+        !/^(?:[1-9]|1[0-5])$/.test(String(row[table.map.group] || "").trim()) ||
+        ["1", "2", "3"].indexOf(String(row[table.map.is_digital] || "")) < 0) {
+      throw new Error("氏名・班・配布希望を入力してください。");
     }
+    row[table.map.line_id] = lineId;
+    if (!member || !row[table.map.created_at]) row[table.map.created_at] = new Date();
+    row[table.map.updated_at] = new Date();
+    if (member) table.sheet.getRange(member._row, 1, 1, row.length).setValues([row]);
+    else table.sheet.appendRow(row);
+    SpreadsheetApp.flush();
+    return { status: "success" };
+  } finally {
+    lock.releaseLock();
   }
-  rowData[map["updated_at"]] = new Date();
-
-  if (targetRow > 0) {
-    sheet.getRange(targetRow, 1, 1, headers.length).setValues([rowData]);
-  } else {
-    sheet.appendRow(rowData);
-  }
-
-  return { status: "success" };
 }
 
 function getBookroomAdminIds() {
@@ -226,4 +184,206 @@ function getBookroomAdminIds() {
     }
   }
   return admins;
+}
+
+function splitRoles_(value) {
+  return String(value || "").split(",").map(function (v) { return v.trim(); }).filter(Boolean);
+}
+
+function readTable_(sheetName, required) {
+  var sheet = getSheetOrThrow(APP_CONFIG.spreadsheets.member, sheetName);
+  var values = sheet.getDataRange().getDisplayValues();
+  var headers = values[0] || [];
+  var map = buildHeaderIndexMap(headers);
+  required.forEach(function (name) {
+    if (map[name] === undefined) throw new Error(sheetName + ": missing column " + name);
+  });
+  var rows = values.slice(1).map(function (row, index) {
+    var obj = { _row: index + 2 };
+    headers.forEach(function (name, col) { obj[String(name).trim().toLowerCase()] = String(row[col] || "").trim(); });
+    return obj;
+  });
+  return { sheet: sheet, headers: headers, map: map, rows: rows };
+}
+
+function readMemberTable_() {
+  return readTable_(APP_CONFIG.sheets.memberMain, [
+    "created_at", "line_id", "line_name", "name_1st", "name_2nd", "kana_1st", "kana_2nd",
+    "group", "address", "is_digital", "role", "other", "family_id", "updated_at"
+  ]);
+}
+
+function findMember_(table, userId, required) {
+  var found = table.rows.filter(function (row) { return row.line_id === userId; });
+  if (found.length > 1) throw new Error("Duplicate LINE ID in users");
+  if (!found.length) {
+    if (required) throw new Error("Member not registered");
+    return null;
+  }
+  if (["ng", "suspended", "blocked", "inactive"].indexOf(String(found[0].status || "").toLowerCase()) >= 0) {
+    throw new Error("Account suspended");
+  }
+  return found[0];
+}
+
+function getMemberSelf_(userId) {
+  var member = findMember_(readMemberTable_(), userId, false);
+  if (!member) return { registered: false };
+  var profile = {};
+  ["line_name", "name_1st", "name_2nd", "kana_1st", "kana_2nd", "group", "address", "is_digital", "role", "other"].forEach(function (key) {
+    profile[key] = member[key];
+  });
+  var roles = splitRoles_(member.role);
+  return { registered: true, profile: profile, can_view_distribution: roles.indexOf("班長") >= 0 || roles.indexOf("マスター") >= 0 };
+}
+
+function familyMembers_(table, member) {
+  return member.family_id ? table.rows.filter(function (row) { return row.family_id === member.family_id; }) : [member];
+}
+
+function getFamily_(userId) {
+  var table = readMemberTable_();
+  var member = findMember_(table, userId, true);
+  var members = familyMembers_(table, member);
+  var preferences = {};
+  members.forEach(function (row) { preferences[row.is_digital || "(空欄)"] = true; });
+  return {
+    members: members.map(function (row) {
+      return { name: (row.name_2nd + " " + row.name_1st).trim(), is_digital: row.is_digital };
+    }),
+    preference_mismatch: Object.keys(preferences).length > 1
+  };
+}
+
+function createFamilyInvite_(userId) {
+  findMember_(readMemberTable_(), userId, true);
+  var code = Utilities.getUuid() + Utilities.getUuid();
+  CacheService.getScriptCache().put("family_invite_" + code, userId, 600);
+  return { invite_code: code, expires_in_seconds: 600 };
+}
+
+function linkFamily_(userId, inviteCode) {
+  var code = String(inviteCode || "").trim();
+  if (!/^[0-9a-f-]{72}$/i.test(code)) throw new Error("Invalid invitation");
+  var lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    var cache = CacheService.getScriptCache();
+    var inviterId = cache.get("family_invite_" + code);
+    if (!inviterId || inviterId === userId) throw new Error("Invitation expired or invalid");
+    var table = readMemberTable_();
+    var self = findMember_(table, userId, true);
+    var other = findMember_(table, inviterId, true);
+    if (!self.name_2nd || !self.group || self.name_2nd !== other.name_2nd || self.group !== other.group) {
+      throw new Error("氏と班が一致しません。");
+    }
+    var ids = [self.family_id, other.family_id].filter(Boolean);
+    var affected = table.rows.filter(function (row) {
+      return row.line_id === userId || row.line_id === inviterId || (row.family_id && ids.indexOf(row.family_id) >= 0);
+    });
+    if (affected.some(function (row) { return row.group !== self.group; })) throw new Error("世帯内の班が一致しません。");
+    var familyId = other.family_id || self.family_id || Utilities.getUuid();
+    var oldIds = ids.filter(function (id) { return id !== familyId; });
+    var children = oldIds.length ? readChildrenTable_() : null;
+    if (children) {
+      children.rows.forEach(function (row) {
+        if (oldIds.indexOf(row.family_id) >= 0) children.sheet.getRange(row._row, children.map.family_id + 1).setValue(familyId);
+      });
+    }
+    affected.forEach(function (row) {
+      if (row.family_id !== familyId) table.sheet.getRange(row._row, table.map.family_id + 1).setValue(familyId);
+    });
+    SpreadsheetApp.flush();
+    cache.remove("family_invite_" + code);
+  } finally {
+    lock.releaseLock();
+  }
+  return getFamily_(userId);
+}
+
+function readChildrenTable_() {
+  return readTable_(APP_CONFIG.sheets.children, ["child_id", "family_id", "group", "name", "birth_date", "updated_by", "updated_at"]);
+}
+
+function normalizeBirthDate_(value) {
+  var match = String(value || "").trim().match(/^(\d{4})[-\/](\d{1,2})[-\/](\d{1,2})$/);
+  if (!match) throw new Error("生年月日はYYYY-MM-DD形式で入力してください。");
+  var year = Number(match[1]), month = Number(match[2]), day = Number(match[3]);
+  var date = new Date(Date.UTC(year, month - 1, day));
+  if (year < 1900 || date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) {
+    throw new Error("生年月日が正しくありません。");
+  }
+  var iso = match[1] + "-" + ("0" + month).slice(-2) + "-" + ("0" + day).slice(-2);
+  if (iso > Utilities.formatDate(new Date(), "Asia/Tokyo", "yyyy-MM-dd")) throw new Error("未来の生年月日は登録できません。");
+  return iso;
+}
+
+function childGrade_(birthDate, today) {
+  var birth = normalizeBirthDate_(birthDate);
+  var current = String(today || Utilities.formatDate(new Date(), "Asia/Tokyo", "yyyy-MM-dd"));
+  var schoolYear = Number(current.slice(0, 4)) - (current.slice(5) < "04-01" ? 1 : 0);
+  var firstYear = Number(birth.slice(0, 4)) + (birth.slice(5) <= "04-01" ? 6 : 7);
+  var grade = schoolYear - firstYear + 1;
+  if (grade < 1) return "未就学";
+  if (grade <= 6) return "小" + grade;
+  if (grade <= 9) return "中" + (grade - 6);
+  return "対象年齢外";
+}
+
+function childOutput_(row) {
+  var date = normalizeBirthDate_(row.birth_date);
+  return { child_id: row.child_id, name: row.name, birth_date: date, grade: childGrade_(date) };
+}
+
+function listChildren_(userId) {
+  var member = findMember_(readMemberTable_(), userId, true);
+  var table = readChildrenTable_();
+  return { children: member.family_id ? table.rows.filter(function (row) { return row.family_id === member.family_id; }).map(childOutput_) : [] };
+}
+
+function saveChild_(userId, input) {
+  var name = String(input.name || "").trim();
+  if (!name || /^[=+\-@]/.test(name)) throw new Error("氏名が正しくありません。");
+  var birth = normalizeBirthDate_(input.birth_date);
+  var lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    var members = readMemberTable_();
+    var member = findMember_(members, userId, true);
+    if (!/^(?:[1-9]|1[0-5])$/.test(member.group)) throw new Error("班が正しくありません。");
+    var table = readChildrenTable_();
+    var id = String(input.child_id || "").trim();
+    var matches = id ? table.rows.filter(function (row) { return row.child_id === id; }) : [];
+    if (id && (matches.length !== 1 || !member.family_id || matches[0].family_id !== member.family_id)) throw new Error("子供情報が見つかりません。");
+    var familyId = member.family_id || Utilities.getUuid();
+    if (!member.family_id) members.sheet.getRange(member._row, members.map.family_id + 1).setValue(familyId);
+    var row = matches.length ? table.sheet.getRange(matches[0]._row, 1, 1, table.headers.length).getValues()[0] : new Array(table.headers.length).fill("");
+    id = id || Utilities.getUuid();
+    var fields = { child_id: id, family_id: familyId, group: member.group, name: name, birth_date: birth, updated_by: userId, updated_at: new Date() };
+    Object.keys(fields).forEach(function (key) { row[table.map[key]] = fields[key]; });
+    var targetRow = matches.length ? matches[0]._row : table.sheet.getLastRow() + 1;
+    table.sheet.getRange(targetRow, table.map.birth_date + 1).setNumberFormat("@");
+    table.sheet.getRange(targetRow, 1, 1, row.length).setValues([row]);
+    SpreadsheetApp.flush();
+    return { child: { child_id: id, name: name, birth_date: birth, grade: childGrade_(birth) } };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function deleteChild_(userId, childId) {
+  var id = String(childId || "").trim();
+  var lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    var member = findMember_(readMemberTable_(), userId, true);
+    var table = readChildrenTable_();
+    var matches = table.rows.filter(function (row) { return row.child_id === id; });
+    if (!id || matches.length !== 1 || !member.family_id || matches[0].family_id !== member.family_id) throw new Error("子供情報が見つかりません。");
+    table.sheet.deleteRow(matches[0]._row);
+    SpreadsheetApp.flush();
+    return { child_id: id };
+  } finally {
+    lock.releaseLock();
+  }
 }

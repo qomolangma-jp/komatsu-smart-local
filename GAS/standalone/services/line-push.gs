@@ -1,3 +1,26 @@
+function sendDistributionLaunchNotice() {
+  var message = APP_CONFIG.get("DISTRIBUTION_LAUNCH_MESSAGE", "");
+  if (!message) throw new Error("DISTRIBUTION_LAUNCH_MESSAGE is not set.");
+  var targets = collectPushTargets({
+    requireDigital: false,
+    includeRoles: [],
+    excludeStatuses: ["ng", "suspended", "blocked", "inactive"]
+  });
+  var dryRun = APP_CONFIG.get("PUSH_DRY_RUN", "true").toLowerCase() === "true";
+  var chunks = chunkArray(targets.userIds, 500);
+  var sent = 0;
+  if (!targets.userIds.length) throw new Error("開始通知の対象者がいません。");
+  writePushLog("info", "distribution.launch.start", "Launch notification started", { count: targets.userIds.length, dry_run: dryRun });
+  try {
+    if (!dryRun) chunks.forEach(function (ids) { executeMulticast(ids, message); sent++; });
+  } catch (err) {
+    writePushLog("error", "distribution.launch.error", "Launch notification failed", { sent_chunks: sent, error: String(err) });
+    throw err;
+  }
+  writePushLog("info", "distribution.launch.finish", "Launch notification finished", { count: targets.userIds.length, sent_chunks: sent, dry_run: dryRun });
+  return { target_count: targets.userIds.length, dry_run: dryRun, sent_chunks: sent };
+}
+
 function sendMulticastToFilteredMembers() {
   var token = APP_CONFIG.line && APP_CONFIG.line.channelAccessToken
     ? String(APP_CONFIG.line.channelAccessToken).trim()
@@ -384,7 +407,7 @@ function collectPushTargets(settings) {
 
 function isDigitalAllowed(value) {
   var v = String(value || "").trim().toLowerCase();
-  return v === "1" || v === "true" || v === "yes" || v.indexOf("スマホ") >= 0 || v.indexOf("デジタル") >= 0;
+  return v === "1" || v === "3" || v === "true" || v === "yes" || v.indexOf("スマホ") >= 0 || v.indexOf("デジタル") >= 0;
 }
 
 function matchAnyRole(rowRoleText, includeRoles) {

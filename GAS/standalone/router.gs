@@ -116,7 +116,7 @@ function routeGet(action, e) {
       }), callback);
 
     case "member_profile_get":
-      return jsonResponse(handleMemberProfileGet({ lineId: p.line_id || "" }), callback);
+      return errorResponse(action, "Use authenticated member_self_get", "", callback);
 
     case "safety_check":
       return jsonResponse(handleSafetyCheckOpen({
@@ -160,6 +160,32 @@ function routePost(action, e, payload) {
   var callback = getRequestCallback(e, payload);
 
   switch (action) {
+    case "member_self_get":
+    case "family_invite_create":
+    case "family_link":
+    case "family_get":
+    case "children_list":
+    case "children_save":
+    case "children_delete":
+    case "distribution_list":
+    case "distribution_confirm": {
+      var memberUserId = verifyLineAccessToken_(payload.liff_token, "MEMBER_LINE_LOGIN_CHANNEL_ID");
+      if (!memberUserId) return errorResponse(action, "Invalid LIFF token", "", callback);
+      var data;
+      switch (action) {
+        case "member_self_get": data = getMemberSelf_(memberUserId); break;
+        case "family_invite_create": data = createFamilyInvite_(memberUserId); break;
+        case "family_link": data = linkFamily_(memberUserId, payload.invite_code); break;
+        case "family_get": data = getFamily_(memberUserId); break;
+        case "children_list": data = listChildren_(memberUserId); break;
+        case "children_save": data = saveChild_(memberUserId, payload); break;
+        case "children_delete": data = deleteChild_(memberUserId, payload.child_id); break;
+        case "distribution_list": data = listDistribution_(memberUserId, payload); break;
+        case "distribution_confirm": data = confirmDistributionForUser_(memberUserId, payload); break;
+      }
+      return okResponse(action, data, callback);
+    }
+
     case "diagnostics_write":
       return jsonResponse(handleDiagnosticsWrite(payload), callback);
 
@@ -245,10 +271,11 @@ function routePost(action, e, payload) {
       return jsonResponse(handleAttendanceAnswer(payload), callback);
 
     case "member_profile_upsert":
-      if (!verifyLiffToken(payload.liff_token)) {
+      var profileUserId = verifyLineAccessToken_(payload.liff_token, "MEMBER_LINE_LOGIN_CHANNEL_ID");
+      if (!profileUserId) {
         return errorResponse(action, "Invalid LIFF token", "");
       }
-      return jsonResponse(handleMemberProfileUpsert(payload), callback);
+      return jsonResponse(handleMemberProfileUpsert(payload, profileUserId), callback);
 
     case "log":
       return jsonResponse(handleClientLog(payload), callback);
