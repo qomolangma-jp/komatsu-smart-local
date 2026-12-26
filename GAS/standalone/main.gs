@@ -1,3 +1,4 @@
+// 2213DX町内会 デジタル住民名簿 登録フォーム
 function doGet(e) {
   return routeRequest("GET", e, null);
 }
