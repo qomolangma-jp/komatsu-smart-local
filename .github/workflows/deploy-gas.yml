@@ -32,3 +32,6 @@ jobs:
 
       - name: Push to Google Apps Script
         run: clasp push -f
+        
+      - name: Deploy Web App
+        run: clasp deploy -i "${{ secrets.GAS_DEPLOYMENT_ID }}" -d "Auto deploy from GitHub Actions"
