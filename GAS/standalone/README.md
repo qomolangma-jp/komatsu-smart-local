@@ -258,6 +258,15 @@ Diagnostics:
    - Who has access: Anyone
 5. Replace each LIFF page GAS URL with the new single endpoint.
 
+When updating an existing Web App, copying code into the editor does not update
+the published version. In Deploy > Manage deployments, edit the existing Web App
+deployment and select a new version, then deploy it. Confirm that its `/exec`
+URL matches `SHARED_GAS_URL` in `common/app-config.js`. If the screen reports
+that a required API is unavailable, an `Unknown POST action` response for
+`member_self_get` indicates that the configured URL still serves an older
+router, or points to a different GAS project. Do not fall back to the old
+unauthenticated profile API.
+
 ## Library call (container-bound script)
 
 You can call push from a bound script via library reference:

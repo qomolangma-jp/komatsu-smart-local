@@ -8,7 +8,14 @@
     });
     if (!response.ok) throw new Error(`通信エラー (${response.status})`);
     const result = await response.json();
-    if (!result.ok) throw new Error((result.error && (result.error.details || result.error.message)) || '処理に失敗しました。');
+    if (!result.ok) {
+      const error = result.error || {};
+      if (error.message === 'Unknown POST action') {
+        throw new Error('GASに必要なAPIが反映されていません。管理者にWebアプリの再デプロイを依頼してください。');
+      }
+      const message = error.message || '処理に失敗しました。';
+      throw new Error(error.details && error.details !== message ? `${message}: ${error.details}` : message);
+    }
     return result.data;
   }
 
