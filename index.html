@@ -304,7 +304,7 @@
 <body>
   <div id="loading-overlay">
     <div class="spinner"></div>
-    <p>データ読み込み中...</p>
+    <p id="loading-message">LINE認証を確認しています...</p>
   </div>
 
   <div id="result-modal" role="dialog" aria-modal="true" aria-labelledby="modal-title" aria-describedby="modal-message">
@@ -619,7 +619,7 @@
       closeBtn.focus();
     }
 
-    window.onload = async function() {
+    (async function() {
       const status = document.getElementById('status');
       
       if (isLocalEnvironment()) {
@@ -628,6 +628,9 @@
         return;
       }
 
+      const overlay = document.getElementById('loading-overlay');
+      const loadingMessage = document.getElementById('loading-message');
+      overlay.classList.add('visible');
       document.querySelectorAll('.radio-group input, .checkbox-group input').forEach(input => {
         input.addEventListener('change', syncSelectableLabels);
       });
@@ -637,14 +640,12 @@
       try {
         await liff.init({ liffId: LIFF_ID });
         if (!liff.isLoggedIn()) {
+          loadingMessage.textContent = 'LINEログイン画面へ移動します...';
           liff.login();
           return;
         }
 
-        const overlay = document.getElementById('loading-overlay');
-        overlay.classList.add('visible');
-        const profile = await liff.getProfile();
-        
+        loadingMessage.textContent = '登録情報を読み込んでいます...';
         const self = await FamilySettings.request(GAS_URL, liff.getAccessToken(), 'member_self_get');
         const result = self.profile || {};
 
@@ -667,18 +668,25 @@
 
           renderOfficerBadges(result.role);
           document.getElementById('distributionLink').hidden = !self.can_view_distribution;
-          await FamilySettings.init(GAS_URL, () => liff.getAccessToken());
         } else {
           renderOfficerBadges('');
         }
         overlay.classList.remove('visible');
         status.innerText = "";
         syncSelectableLabels();
+
+        if (self.registered) {
+          FamilySettings.init(GAS_URL, () => liff.getAccessToken()).catch(error => {
+            const familyStatus = document.getElementById('familyStatus');
+            familyStatus.textContent = `家族設定を読み込めませんでした: ${error.message || '通信に失敗しました。'}`;
+            familyStatus.classList.add('family-error');
+          });
+        }
       } catch (err) {
-        document.getElementById('loading-overlay').classList.remove('visible');
+        overlay.classList.remove('visible');
         status.innerText = "初期化エラー: " + err.message;
       }
-    };
+    })();
 
     async function submitData() {
       const button = document.getElementById('submitBtn');
