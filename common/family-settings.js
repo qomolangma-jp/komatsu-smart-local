@@ -19,6 +19,20 @@
     return result.data;
   }
 
+  function initDateSelects(yearSelect, monthSelect, daySelect) {
+    function addOption(select, value, text) {
+      const option = document.createElement('option');
+      option.value = value;
+      option.textContent = text;
+      select.appendChild(option);
+    }
+
+    [[yearSelect, '年'], [monthSelect, '月'], [daySelect, '日']].forEach(([select, label]) => addOption(select, '', label));
+    for (let year = new Date().getFullYear(); year >= 1900; year--) addOption(yearSelect, String(year), `${year}年`);
+    for (let month = 1; month <= 12; month++) addOption(monthSelect, String(month).padStart(2, '0'), `${month}月`);
+    for (let day = 1; day <= 31; day++) addOption(daySelect, String(day).padStart(2, '0'), `${day}日`);
+  }
+
   async function init(url, getToken) {
     const el = id => document.getElementById(id);
     const panel = el('familySettings');
@@ -31,17 +45,7 @@
       status.classList.toggle('family-error', !!error);
     }
 
-    function addOption(select, value, text) {
-      const option = document.createElement('option');
-      option.value = value;
-      option.textContent = text;
-      select.appendChild(option);
-    }
-
-    [['birthYear', '年'], ['birthMonth', '月'], ['birthDay', '日']].forEach(([id, label]) => addOption(el(id), '', label));
-    for (let year = new Date().getFullYear(); year >= 1900; year--) addOption(el('birthYear'), String(year), `${year}年`);
-    for (let month = 1; month <= 12; month++) addOption(el('birthMonth'), String(month).padStart(2, '0'), `${month}月`);
-    for (let day = 1; day <= 31; day++) addOption(el('birthDay'), String(day).padStart(2, '0'), `${day}日`);
+    initDateSelects(el('birthYear'), el('birthMonth'), el('birthDay'));
 
     function clearEdit() {
       editingId = '';
@@ -137,5 +141,5 @@
     await refreshChildren();
   }
 
-  global.FamilySettings = { request, init };
+  global.FamilySettings = { request, init, initDateSelects };
 })(window);

@@ -29,3 +29,24 @@ test('preserves the message and details for other server errors', async () => {
   });
   await assert.rejects(request('test', 'token', 'member_self_get'), /Request failed: missing column family_id/);
 });
+
+test('initializes independent year, month and day selects for profile and children', () => {
+  const context = vm.createContext({
+    window: {},
+    document: { createElement: () => ({}) }
+  });
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'common', 'family-settings.js'), 'utf8'), context);
+  const selects = Array.from({ length: 6 }, () => ({
+    options: [],
+    appendChild(option) { this.options.push(option); }
+  }));
+  context.window.FamilySettings.initDateSelects(...selects.slice(0, 3));
+  context.window.FamilySettings.initDateSelects(...selects.slice(3));
+  for (let i = 0; i < 3; i++) {
+    assert.deepEqual(selects[i].options, selects[i + 3].options);
+    assert.equal(selects[i].options[0].value, '');
+  }
+  assert.equal(selects[0].options.at(-1).value, '1900');
+  assert.equal(selects[1].options[2].value, '02');
+  assert.equal(selects[2].options[29].value, '29');
+});

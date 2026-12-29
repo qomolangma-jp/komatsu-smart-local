@@ -101,8 +101,8 @@
     .family-panel h2 { font-size: 1rem; margin: 0 0 8px; }
     .family-panel p, .family-panel li { font-size: .9rem; line-height: 1.6; }
     .family-panel button { margin-top: 10px; }
-    .family-panel .date-selects { display: flex; gap: 8px; }
-    .family-panel .date-selects select { min-width: 0; }
+    .date-selects { display: flex; gap: 8px; }
+    .date-selects select { min-width: 0; }
     .family-warning { color: #b45309; font-weight: bold; }
     .family-error { color: #b91c1c; }
     .family-child { border-top: 1px solid #cbd5e1; padding: 8px 0; }
@@ -113,7 +113,7 @@
     .under-label{ font-size: 0.9em; margin-top: 5px; }
     .row-flex { display: flex; gap: 10px; }
     .row-flex .half { flex: 1; }
-    input[type="text"], input[type="date"], select, textarea {
+    input[type="text"], select, textarea {
       width: 100%;
       padding: 13px 14px;
       margin-top: 6px;
@@ -126,7 +126,7 @@
       outline: none;
       transition: border-color 0.2s, box-shadow 0.2s, background 0.2s;
     }
-    input[type="text"]:focus, input[type="date"]:focus, select:focus, textarea:focus {
+    input[type="text"]:focus, select:focus, textarea:focus {
       border-color: #16a34a;
       background: #fff;
       box-shadow: 0 0 0 4px rgba(34, 197, 94, 0.12);
@@ -142,7 +142,7 @@
       user-select: none; -webkit-tap-highlight-color: transparent;
       width: 48%; margin-top: 0;
     }
-    .checkbox-group.ver-3 label {width: 32%;}
+    .radio-group.ver-3 label, .checkbox-group.ver-3 label {width: 32%;}
     .radio-group label:has(input:checked),
     .checkbox-group label:has(input:checked),
     .radio-group label.is-selected,
@@ -364,18 +364,22 @@
       <label>住所</label>
       <input type="text" name="address" placeholder="例: DX町内会1234-5">
 
-      <label for="birthday">生年月日（任意）</label>
-      <input type="date" id="birthday" name="birthday" min="1900-01-01">
+      <label for="profileBirthYear">生年月日（任意）</label>
+      <div class="date-selects">
+        <select id="profileBirthYear" aria-label="生年"></select>
+        <select id="profileBirthMonth" aria-label="生月"></select>
+        <select id="profileBirthDay" aria-label="生日"></select>
+      </div>
 
       <label>性別（任意）</label>
-      <div class="radio-group">
+      <div class="radio-group ver-3">
         <label><input type="radio" name="gender" value="男"> 男</label>
         <label><input type="radio" name="gender" value="女"> 女</label>
         <label><input type="radio" name="gender" value="" checked> 回答しない</label>
       </div>
 
       <label>デジタル配布希望</label>
-      <div class="radio-group" id="digitalGroup">
+      <div class="radio-group ver-3" id="digitalGroup">
         <label><input type="radio" name="is_digital" value="1"> スマホで受け取る</label>
         <label><input type="radio" name="is_digital" value="2"> 紙で受け取る</label>
         <label><input type="radio" name="is_digital" value="3"> 両方で受け取る</label>
@@ -631,6 +635,8 @@
 
     (async function() {
       const status = document.getElementById('status');
+      const birthdaySelects = ['profileBirthYear', 'profileBirthMonth', 'profileBirthDay'].map(id => document.getElementById(id));
+      FamilySettings.initDateSelects(...birthdaySelects);
       
       if (isLocalEnvironment()) {
         status.innerText = "ローカル環境で起動中...";
@@ -661,6 +667,8 @@
 
         // 取得したデータをフォームに自動反映
         if (self.registered) {
+          const birthdayParts = (result.birthday || '').split('-');
+          birthdaySelects.forEach((select, index) => { select.value = birthdayParts[index] || ''; });
           Object.keys(result).forEach(key => {
             const elements = document.getElementsByName(key);
             if (elements.length > 0) {
@@ -704,6 +712,25 @@
       const form = document.getElementById('profileForm');
       const digitalGroup = document.getElementById('digitalGroup');
       const isDigitalSelected = Boolean(document.querySelector('input[name="is_digital"]:checked'));
+      const birthdayParts = ['profileBirthYear', 'profileBirthMonth', 'profileBirthDay'].map(id => document.getElementById(id).value);
+
+      if (birthdayParts.some(Boolean) && birthdayParts.some(part => !part)) {
+        showModal({
+          title: '入力チェック',
+          message: '生年月日は年・月・日をすべて選択してください。',
+          type: 'error'
+        });
+        return;
+      }
+
+      if (birthdayParts.every(Boolean)) {
+        const [year, month, day] = birthdayParts.map(Number);
+        const date = new Date(Date.UTC(year, month - 1, day));
+        if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) {
+          showModal({ title: '入力チェック', message: '生年月日が正しくありません。', type: 'error' });
+          return;
+        }
+      }
 
       if (!isDigitalSelected) {
         if (digitalGroup) {
@@ -735,6 +762,7 @@
         const data = {
           line_id: profile.userId,
           line_name: profile.displayName,
+          birthday: birthdayParts.every(Boolean) ? birthdayParts.join('-') : '',
           liff_token: isLocalEnvironment() ? "LOCAL_TEST_TOKEN" : (liff.getAccessToken() || "")
         };
 
