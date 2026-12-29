@@ -357,6 +357,12 @@ function collectPushTargets(settings) {
   var statusCol = headers["status"];
   var digitalCol = headers["is_digital"];
   var roleCol = headers["role"];
+  var staffFilters = ["役員", "班長", "マスター", "master"];
+  if (settings.includeRoles.some(function (role) { return staffFilters.indexOf(role) >= 0; })) {
+    ["役員", "班長", "master"].forEach(function (name) {
+      if (headers[name] === undefined) throw new Error("users: missing column " + name);
+    });
+  }
 
   var ids = [];
   var seen = {};
@@ -385,8 +391,22 @@ function collectPushTargets(settings) {
     }
 
     if (settings.includeRoles.length > 0) {
-      var roleText = roleCol !== undefined ? String(row[roleCol] || "") : "";
-      if (!matchAnyRole(roleText, settings.includeRoles)) {
+      var categories = roleCol !== undefined ? splitRoles_(row[roleCol]).filter(function (role) {
+        return staffFilters.indexOf(role.toLowerCase()) < 0;
+      }) : [];
+      var staff = memberStaffRoles_({
+        "役員": headers["役員"] !== undefined ? row[headers["役員"]] : "",
+        "班長": headers["班長"] !== undefined ? row[headers["班長"]] : "",
+        master: headers.master !== undefined ? row[headers.master] : ""
+      });
+      if (staff.indexOf("マスター") >= 0) staff.push("master");
+      var roleText = categories.join(", ").toLowerCase();
+      var matchesRole = settings.includeRoles.some(function (role) {
+        return staffFilters.indexOf(role) >= 0
+          ? staff.indexOf(role) >= 0
+          : matchAnyRole(roleText, [role]);
+      });
+      if (!matchesRole) {
         filteredOut++;
         continue;
       }

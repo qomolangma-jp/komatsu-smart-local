@@ -3,7 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 
-const memberHeaders = ['created_at', 'line_id', 'line_name', 'name_2nd', 'name_1st', 'kana_2nd', 'kana_1st', 'group', 'address', 'is_digital', 'can_view_notice', 'updated_at', 'role', 'alert', 'other', 'family_id'];
+const memberHeaders = ['created_at', 'line_id', 'line_name', 'name_2nd', 'name_1st', 'kana_2nd', 'kana_1st', 'group', 'address', 'is_digital', 'can_view_notice', 'updated_at', 'role', 'alert', 'other', 'family_id', '役員', '班長', 'master'];
 const childHeaders = ['child_id', 'family_id', 'group', 'name', 'birth_date', 'updated_by', 'updated_at'];
 const historyHeaders = ['target_month', 'confirmed_at', 'total_reduction', ...Array.from({ length: 15 }, (_, i) => `group_${i + 1}`), 'note'];
 
@@ -73,12 +73,12 @@ function user(id, group, last, digital, extra = {}) {
 
 {
   const env = createEnvironment([
-    user('leader', '1', '青木', '1', { family_id: 'a', role: '班長' }),
+    user('leader', '1', '青木', '1', { family_id: 'a', 班長: true }),
     user('partner', '1', '青木', '3', { family_id: 'a' }),
     user('one', '1', '伊藤', '1'),
     user('two', '1', '伊藤', '1'),
     user('blank', '1', '上田', ''),
-    user('other', '2', '遠藤', '1', { role: 'マスター' })
+    user('other', '2', '遠藤', '1', { master: true })
   ]);
   const list = env.context.listDistribution_('leader', {});
   assert.equal(list.total_reduction, 1);
@@ -118,12 +118,15 @@ function user(id, group, last, digital, extra = {}) {
 }
 
 {
-  const env = createEnvironment([user('a', '1', '山田', '1', { role: '班長, マスター, 公民館' })]);
-  env.context.handleMemberProfileUpsert({ name_1st: '変更', role: '婦人部', family_id: 'forged', can_view_notice: '1' }, 'a');
+  const env = createEnvironment([user('a', '1', '山田', '1', { role: '班長, マスター, 公民館', 役員: true, 班長: true, master: false })]);
+  env.context.handleMemberProfileUpsert({ name_1st: '変更', role: '婦人部', family_id: 'forged', can_view_notice: '1', 役員: false, 班長: false, master: true }, 'a');
   const record = env.context.findMember_(env.context.readMemberTable_(), 'a', true);
   assert.equal(record.role, '班長, マスター, 婦人部');
   assert.equal(record.family_id, '');
   assert.equal(record.can_view_notice, '');
+  assert.equal(record['役員'], 'true');
+  assert.equal(record['班長'], 'true');
+  assert.equal(record.master, 'false');
   assert.throws(() => env.context.handleMemberProfileUpsert({ role: 'マスター' }, 'a'), /Invalid category/);
   assert.throws(() => env.context.saveChild_('a', { name: '子', birth_date: '2025-02-29' }), /正しく/);
   assert.throws(() => env.context.saveChild_('a', { name: '子', birth_date: '2027-01-01' }), /未来/);
@@ -141,14 +144,14 @@ function user(id, group, last, digital, extra = {}) {
 }
 
 {
-  const env = createEnvironment([user('master', '1', '山田', '1', { role: 'マスター' }), user('bad', '', '田中', '1')]);
+  const env = createEnvironment([user('master', '1', '山田', '1', { master: true }), user('bad', '', '田中', '1')]);
   assert.throws(() => env.context.confirmDistributionForUser_('master', { target_month: '2026-12' }), /不正な班/);
   assert.equal(env.sheets.distribution_history.rows.length, 1);
 }
 
 {
   const env = createEnvironment([
-    user('master', '1', '管理', '2', { role: 'マスター' }),
+    user('master', '1', '管理', '2', { master: true }),
     user('one', '1', '田中', '1', { family_id: 'shared' }),
     user('blank', '1', '田中', '', { family_id: 'shared' }),
     user('missing', '1', '', '1')
@@ -162,7 +165,7 @@ function user(id, group, last, digital, extra = {}) {
 }
 
 {
-  const env = createEnvironment([user('leader', '1', '山田', '1', { role: '班長' }), user('other', '2', '田中', '1')]);
+  const env = createEnvironment([user('leader', '1', '山田', '1', { 班長: true }), user('other', '2', '田中', '1')]);
   Object.assign(env.context, {
     normalizeCallbackName: () => '',
     verifyLineAccessToken_: token => token === 'valid' ? 'leader' : '',
@@ -178,12 +181,43 @@ function user(id, group, last, digital, extra = {}) {
 }
 
 {
-  const env = createEnvironment([user('leader', '1', '山田', '1', { role: '班長' })]);
+  const env = createEnvironment([user('leader', '1', '山田', '1', { 班長: true })]);
   env.context.getOrCreateSheet = () => env.sheets.users;
   vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'GAS', 'standalone', 'services', 'safety_check.gs'), 'utf8'), env.context);
   const result = env.context.handleSafetyCheckRegister({ line_id: 'leader', name: '偽名', group: '2' });
   assert.equal(result.status, 'error');
   assert.equal(env.context.findMember_(env.context.readMemberTable_(), 'leader', true).group, '1');
+}
+
+{
+  const env = createEnvironment([
+    user('all', '1', '山田', '1', { 役員: true, 班長: true, master: true, role: '公民館' }),
+    user('legacy', '1', '田中', '1', { 役員: false, 班長: false, master: false, role: '役員, 班長, マスター' }),
+    user('leader', '1', '佐藤', '1', { 班長: true }),
+    user('officer', '1', '高橋', '1', { 役員: true }),
+    user('category', '1', '加藤', '1', { role: '自治会役員' })
+  ]);
+  const self = env.context.getMemberSelf_('all');
+  assert.deepEqual(Array.from(self.officer_roles), ['役員', '班長', 'マスター']);
+  assert.equal(self.profile.role, '公民館');
+  assert.equal(self.can_view_distribution, true);
+  assert.equal(env.context.distributionRole_(env.context.findMember_(env.context.readMemberTable_(), 'all', true)), 'master');
+  assert.equal(env.context.getMemberSelf_('legacy').can_view_distribution, false);
+  assert.deepEqual(Array.from(env.context.getMemberSelf_('legacy').officer_roles), []);
+  assert.throws(() => env.context.listDistribution_('legacy', {}), /権限/);
+  assert.throws(() => env.context.listDistribution_('officer', {}), /権限/);
+
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'GAS', 'standalone', 'services', 'line-push.gs'), 'utf8'), env.context);
+  const filtered = includeRoles => Array.from(env.context.collectPushTargets({ requireDigital: false, includeRoles, excludeStatuses: [] }).userIds);
+  assert.deepEqual(filtered(['班長']), ['all', 'leader']);
+  assert.deepEqual(filtered(['役員']), ['all', 'officer']);
+  assert.deepEqual(filtered(['master']), ['all']);
+  assert.deepEqual(filtered(['マスター']), ['all']);
+  assert.deepEqual(filtered(['公民館']), ['all']);
+  env.sheets.users.rows[0] = env.sheets.users.rows[0].slice();
+  env.sheets.users.rows[0][memberHeaders.indexOf('master')] = 'missing';
+  assert.throws(() => env.context.getMemberSelf_('all'), /missing column master/);
+  assert.throws(() => filtered(['班長']), /missing column master/);
 }
 
 {

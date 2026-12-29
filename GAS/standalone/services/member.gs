@@ -190,6 +190,14 @@ function splitRoles_(value) {
   return String(value || "").split(",").map(function (v) { return v.trim(); }).filter(Boolean);
 }
 
+function memberStaffRoles_(member) {
+  var roles = [];
+  if (String(member["役員"] || "").trim().toLowerCase() === "true") roles.push("役員");
+  if (String(member["班長"] || "").trim().toLowerCase() === "true") roles.push("班長");
+  if (String(member.master || "").trim().toLowerCase() === "true") roles.push("マスター");
+  return roles;
+}
+
 function readTable_(sheetName, required) {
   var sheet = getSheetOrThrow(APP_CONFIG.spreadsheets.member, sheetName);
   var values = sheet.getDataRange().getDisplayValues();
@@ -209,7 +217,8 @@ function readTable_(sheetName, required) {
 function readMemberTable_() {
   return readTable_(APP_CONFIG.sheets.memberMain, [
     "created_at", "line_id", "line_name", "name_1st", "name_2nd", "kana_1st", "kana_2nd",
-    "group", "address", "is_digital", "role", "other", "family_id", "updated_at"
+    "group", "address", "is_digital", "role", "other", "family_id", "updated_at",
+    "役員", "班長", "master"
   ]);
 }
 
@@ -233,8 +242,13 @@ function getMemberSelf_(userId) {
   ["line_name", "name_1st", "name_2nd", "kana_1st", "kana_2nd", "group", "address", "is_digital", "role", "other"].forEach(function (key) {
     profile[key] = member[key];
   });
-  var roles = splitRoles_(member.role);
-  return { registered: true, profile: profile, can_view_distribution: roles.indexOf("班長") >= 0 || roles.indexOf("マスター") >= 0 };
+  var roles = memberStaffRoles_(member);
+  return {
+    registered: true,
+    profile: profile,
+    officer_roles: roles,
+    can_view_distribution: roles.indexOf("班長") >= 0 || roles.indexOf("マスター") >= 0
+  };
 }
 
 function familyMembers_(table, member) {

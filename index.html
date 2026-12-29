@@ -372,7 +372,7 @@
       </div>
 
       <label>カテゴリ（複数選択可）</label>
-      <p class="under-label">役員、班長は運営側で設定いたします</p>
+      <p class="under-label">役員、班長、マスターは運営側で設定いたします</p>
       <div id="officerBadges" class="officer-badges" aria-live="polite"></div>
 
       <div class="checkbox-group ver-3">
@@ -666,7 +666,7 @@
             }
           });
 
-          renderOfficerBadges(result.role);
+          renderOfficerBadges((self.officer_roles || []).join(', '));
           document.getElementById('distributionLink').hidden = !self.can_view_distribution;
         } else {
           renderOfficerBadges('');
@@ -741,7 +741,7 @@
           }
         });
 
-        // チェックボックスの配列をカンマ区切りの文字列に変換 ("役員, 班長" など)
+        // チェックボックスの配列をカンマ区切りの文字列に変換
         for (let key in data) {
           if (Array.isArray(data[key])) {
             data[key] = data[key].join(', ');

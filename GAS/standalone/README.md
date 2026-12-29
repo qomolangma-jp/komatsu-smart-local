@@ -75,7 +75,7 @@ existing columns and their data; add `family_id` to `users` if missing.
 
 - `users`: `created_at`, `line_id`, `line_name`, `name_2nd`, `name_1st`,
   `kana_2nd`, `kana_1st`, `group`, `address`, `is_digital`, `can_view_notice`,
-  `updated_at`, `role`, `alert`, `other`, `family_id`.
+  `updated_at`, `role`, `alert`, `other`, `family_id`, `役員`, `班長`, `master`.
 - `children`: `child_id`, `family_id`, `group`, `name`, `birth_date`,
   `updated_by`, `updated_at`.
 - `distribution_history`: `target_month`, `confirmed_at`, `total_reduction`,
@@ -83,9 +83,18 @@ existing columns and their data; add `family_id` to `users` if missing.
 
 Create the two new tabs with these headers; they are not created automatically.
 Use text format for `birth_date` (`YYYY-MM-DD`) and `target_month` (`YYYY-MM`).
-Set groups to the numbers `1` through `15`. Set the comma-separated `role`
-values `班長` and `マスター` directly in the sheet; users cannot grant these
-roles through the profile form. `MEMBER_LINE_LOGIN_CHANNEL_ID` must match the
+Set groups to the numbers `1` through `15`. Before deploying, add checkbox
+columns named exactly `役員`, `班長`, and `master` to `users` and check them
+for the appropriate members. These columns are required for profile and
+distribution APIs. The `role` column remains for editable categories; legacy
+`役員`, `班長`, or `マスター` text in it does not grant staff privileges.
+Copy existing assignments to the checkboxes before switching, verify them, and
+then remove the old staff labels from `role` if desired. Users cannot edit the
+checkbox columns through the profile form. `班長` can view their own group's
+distribution list; `master` can view all groups and confirm monthly counts.
+`役員` alone does not grant distribution access. `PUSH_INCLUDE_ROLES` also
+uses the checkbox columns for `役員`, `班長`, `マスター`, and `master`.
+`MEMBER_LINE_LOGIN_CHANNEL_ID` must match the
 LINE Login channel of both LIFF IDs configured in `common/app-config.js`; the
 apps need the `profile` scope. The distribution LIFF currently reuses the
 profile LIFF ID, whose endpoint must be the site's root so that the

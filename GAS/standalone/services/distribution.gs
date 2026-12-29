@@ -1,5 +1,5 @@
 function distributionRole_(member) {
-  var roles = splitRoles_(member.role);
+  var roles = memberStaffRoles_(member);
   if (roles.indexOf("マスター") >= 0) return "master";
   if (roles.indexOf("班長") >= 0) return "leader";
   throw new Error("配布物一覧の閲覧権限がありません。");
