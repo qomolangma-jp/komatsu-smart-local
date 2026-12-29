@@ -75,7 +75,8 @@ existing columns and their data; add `family_id` to `users` if missing.
 
 - `users`: `created_at`, `line_id`, `line_name`, `name_2nd`, `name_1st`,
   `kana_2nd`, `kana_1st`, `group`, `address`, `is_digital`, `can_view_notice`,
-  `updated_at`, `role`, `alert`, `other`, `family_id`, `役員`, `班長`, `master`.
+  `updated_at`, `role`, `alert`, `other`, `family_id`, `役員`, `班長`, `master`,
+  `birthday`, `gender`.
 - `children`: `child_id`, `family_id`, `group`, `name`, `birth_date`,
   `updated_by`, `updated_at`.
 - `distribution_history`: `target_month`, `confirmed_at`, `total_reduction`,
@@ -83,6 +84,11 @@ existing columns and their data; add `family_id` to `users` if missing.
 
 Create the two new tabs with these headers; they are not created automatically.
 Use text format for `birth_date` (`YYYY-MM-DD`) and `target_month` (`YYYY-MM`).
+Profile `birthday` and `gender` are optional; add both columns before deploying.
+Store `birthday` as text in `YYYY-MM-DD` format and `gender` as `男`, `女`,
+or empty. These personal fields are returned only with the authenticated
+member's own profile. The profile's categories continue to use `role`;
+`family_id` is assigned by family linking rather than entered in the form.
 Set groups to the numbers `1` through `15`. Before deploying, add checkbox
 columns named exactly `役員`, `班長`, and `master` to `users` and check them
 for the appropriate members. These columns are required for profile and

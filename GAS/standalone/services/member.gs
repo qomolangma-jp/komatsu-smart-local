@@ -125,6 +125,7 @@ function handleMemberProfileUpsert(payload, lineId) {
   lock.waitLock(10000);
   try {
     var table = readMemberTable_();
+    requireMemberProfileColumns_(table);
     var member = findMember_(table, lineId, false);
     if (member && member.status && member.status.toLowerCase() === "ng") throw new Error("Account suspended");
     if (member && member.family_id && payload.group !== undefined && String(payload.group).trim() !== member.group) {
@@ -132,6 +133,10 @@ function handleMemberProfileUpsert(payload, lineId) {
     }
     if (payload.group !== undefined && !/^(?:[1-9]|1[0-5])$/.test(String(payload.group).trim())) throw new Error("Invalid group");
     if (payload.is_digital !== undefined && ["1", "2", "3"].indexOf(String(payload.is_digital)) < 0) throw new Error("Invalid delivery preference");
+    var birthday = payload.birthday === undefined ? undefined : String(payload.birthday || "").trim();
+    if (birthday) birthday = normalizeBirthDate_(birthday);
+    var gender = payload.gender === undefined ? undefined : String(payload.gender || "").trim();
+    if (gender !== undefined && ["", "男", "女"].indexOf(gender) < 0) throw new Error("性別が正しくありません。");
     var row = member ? table.sheet.getRange(member._row, 1, 1, table.headers.length).getValues()[0] : new Array(table.headers.length).fill("");
     editable.forEach(function (key) {
       if (Object.prototype.hasOwnProperty.call(payload, key)) {
@@ -140,6 +145,8 @@ function handleMemberProfileUpsert(payload, lineId) {
         row[table.map[key]] = value;
       }
     });
+    if (birthday !== undefined) row[table.map.birthday] = birthday;
+    if (gender !== undefined) row[table.map.gender] = gender;
     if (payload.role !== undefined) {
       var selected = splitRoles_(payload.role);
       if (selected.some(function (role) { return categories.indexOf(role) < 0; })) throw new Error("Invalid category");
@@ -154,6 +161,9 @@ function handleMemberProfileUpsert(payload, lineId) {
     row[table.map.line_id] = lineId;
     if (!member || !row[table.map.created_at]) row[table.map.created_at] = new Date();
     row[table.map.updated_at] = new Date();
+    if (birthday !== undefined) {
+      table.sheet.getRange(member ? member._row : table.sheet.getLastRow() + 1, table.map.birthday + 1).setNumberFormat("@");
+    }
     if (member) table.sheet.getRange(member._row, 1, 1, row.length).setValues([row]);
     else table.sheet.appendRow(row);
     SpreadsheetApp.flush();
@@ -222,6 +232,12 @@ function readMemberTable_() {
   ]);
 }
 
+function requireMemberProfileColumns_(table) {
+  ["birthday", "gender"].forEach(function (name) {
+    if (table.map[name] === undefined) throw new Error(APP_CONFIG.sheets.memberMain + ": missing column " + name);
+  });
+}
+
 function findMember_(table, userId, required) {
   var found = table.rows.filter(function (row) { return row.line_id === userId; });
   if (found.length > 1) throw new Error("Duplicate LINE ID in users");
@@ -236,12 +252,15 @@ function findMember_(table, userId, required) {
 }
 
 function getMemberSelf_(userId) {
-  var member = findMember_(readMemberTable_(), userId, false);
+  var table = readMemberTable_();
+  requireMemberProfileColumns_(table);
+  var member = findMember_(table, userId, false);
   if (!member) return { registered: false };
   var profile = {};
-  ["line_name", "name_1st", "name_2nd", "kana_1st", "kana_2nd", "group", "address", "is_digital", "role", "other"].forEach(function (key) {
+  ["line_name", "name_1st", "name_2nd", "kana_1st", "kana_2nd", "group", "address", "is_digital", "role", "other", "gender"].forEach(function (key) {
     profile[key] = member[key];
   });
+  profile.birthday = member.birthday ? normalizeBirthDate_(member.birthday) : "";
   var roles = memberStaffRoles_(member);
   return {
     registered: true,

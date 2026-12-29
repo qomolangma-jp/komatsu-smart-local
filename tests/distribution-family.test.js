@@ -3,7 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 
-const memberHeaders = ['created_at', 'line_id', 'line_name', 'name_2nd', 'name_1st', 'kana_2nd', 'kana_1st', 'group', 'address', 'is_digital', 'can_view_notice', 'updated_at', 'role', 'alert', 'other', 'family_id', '役員', '班長', 'master'];
+const memberHeaders = ['created_at', 'line_id', 'line_name', 'name_2nd', 'name_1st', 'kana_2nd', 'kana_1st', 'group', 'address', 'is_digital', 'can_view_notice', 'updated_at', 'role', 'alert', 'other', 'family_id', '役員', '班長', 'master', 'birthday', 'gender'];
 const childHeaders = ['child_id', 'family_id', 'group', 'name', 'birth_date', 'updated_by', 'updated_at'];
 const historyHeaders = ['target_month', 'confirmed_at', 'total_reduction', ...Array.from({ length: 15 }, (_, i) => `group_${i + 1}`), 'note'];
 
@@ -69,6 +69,26 @@ function createEnvironment(users = []) {
 
 function user(id, group, last, digital, extra = {}) {
   return { line_id: id, group, name_2nd: last, name_1st: id, kana_2nd: last, is_digital: digital, ...extra };
+}
+
+{
+  const env = createEnvironment([user('a', '1', '山田', '1', { birthday: '1990/1/2', gender: '女' })]);
+  assert.equal(env.context.getMemberSelf_('a').profile.birthday, '1990-01-02');
+  assert.equal(env.context.getMemberSelf_('a').profile.gender, '女');
+  env.context.handleMemberProfileUpsert({ birthday: '2000-02-29', gender: '男' }, 'a');
+  assert.equal(env.context.getMemberSelf_('a').profile.birthday, '2000-02-29');
+  assert.equal(env.context.getMemberSelf_('a').profile.gender, '男');
+  assert.throws(() => env.context.handleMemberProfileUpsert({ birthday: '2025-02-29' }, 'a'), /正しく/);
+  assert.throws(() => env.context.handleMemberProfileUpsert({ birthday: '2027-01-01' }, 'a'), /未来/);
+  assert.throws(() => env.context.handleMemberProfileUpsert({ gender: 'invalid' }, 'a'), /性別/);
+  assert.equal(env.context.getMemberSelf_('a').profile.gender, '男');
+  env.context.handleMemberProfileUpsert({ birthday: '', gender: '' }, 'a');
+  assert.equal(env.context.getMemberSelf_('a').profile.birthday, '');
+  assert.equal(env.context.getMemberSelf_('a').profile.gender, '');
+  env.sheets.users.rows[0] = env.sheets.users.rows[0].slice();
+  env.sheets.users.rows[0][memberHeaders.indexOf('birthday')] = 'missing';
+  assert.throws(() => env.context.getMemberSelf_('a'), /missing column birthday/);
+  assert.throws(() => env.context.handleMemberProfileUpsert({ birthday: '2000-01-01' }, 'a'), /missing column birthday/);
 }
 
 {
