@@ -32,6 +32,7 @@ Set these before deployment:
 - SS_MEMBER_ID
 - SS_BOOKROOM_ID
 - SS_NOTICE_ID
+- SS_VIEW_ID (required for the public view board)
 - SS_ATTENDANCE_ID
 - SS_CHAT_ID (optional, defaults to SS_BOOKROOM_ID)
 - SHEET_MEMBER_MAIN (default: users)
@@ -43,6 +44,7 @@ Set these before deployment:
 - SHEET_PUSH_LOG (default: push_log)
 - SHEET_NOTICE_ITEMS (default: monthly_items)
 - SHEET_AUDIT_LOG (default: access_log)
+- SHEET_PUBLIC_VIEW_BOARD (default: 閲覧状況一覧)
 - SHEET_ATTENDANCE_EVENTS (default: events)
 - SHEET_ATTENDANCE_ANSWERS (default: answers)
 - LINE_CHANNEL_ACCESS_TOKEN (optional if push API is not used)
@@ -53,6 +55,18 @@ Set these before deployment:
 - CHAT_ADMIN_LINE_LOGIN_CHANNEL_ID (LINE Login channel ID used by the chat admin LIFF app)
 - MEMBER_LINE_LOGIN_CHANNEL_ID (LINE Login channel ID used by the profile and distribution LIFF apps)
 - REGISTER_FORM_URL
+
+## Public view board
+
+Safety-check LINE messages are recorded in the notice access log and trigger an
+immediate view-board sync. The board supports the standard 14-column header and
+the 15-column version with `最終チェック日時` after `状況判定`. Other header
+layouts are rejected to avoid writing data under the wrong columns. Sync errors
+are recorded in the webhook diagnostic log; the safety-check message remains
+saved even if the board cannot be refreshed. Check the log and sheet permissions
+or column settings, then run `syncPublicViewBoardWithRetry` from the GAS editor
+to rebuild the board from the roster and access log. An empty or invalid roster
+does not erase an existing board.
 
 ## Household and distribution setup
 

@@ -56,7 +56,7 @@ function syncPublicViewBoard() {
 
     var memberValues = memberSheet.getDataRange().getValues();
     if (memberValues.length <= 1) {
-      return { status: "empty_members" };
+      throw new Error("名簿に住民データがありません。既存の閲覧状況一覧は変更しません");
     }
 
     var mHeaders = vbBuildHeaderMap_(memberValues[0]);
@@ -110,6 +110,10 @@ function syncPublicViewBoard() {
       if (mObj.lineIdLower) {
         memberMap[mObj.lineIdLower] = mObj;
       }
+    }
+
+    if (members.length === 0) {
+      throw new Error("有効な住民データがありません。既存の閲覧状況一覧は変更しません");
     }
 
     // 2. アクセスログの読み込み (getValues により大幅高速化)
@@ -256,16 +260,29 @@ function syncPublicViewBoard() {
       viewSheet.setFrozenColumns(2);
     }
 
-    var existingLastRow = viewSheet.getLastRow();
-    if (existingLastRow >= 2) {
-      viewSheet.getRange(2, 1, existingLastRow - 1, outputHeader.length).clearContent();
+    var headerWidth = Math.min(viewSheet.getMaxColumns(), outputHeader.length + 1);
+    var existingHeader = viewSheet.getRange(1, 1, 1, headerWidth).getDisplayValues()[0];
+    var hasLastCheckColumn = existingHeader[5] === "最終チェック日時";
+    var expectedHeader = outputHeader.slice();
+    if (hasLastCheckColumn) {
+      expectedHeader.splice(5, 0, "最終チェック日時");
+      dataRows.forEach(function (row, index) {
+        row.splice(5, 0, members[index].lastAnyParts ? members[index].lastAnyParts.display : "-");
+      });
+    }
+    for (var col = 0; col < expectedHeader.length; col++) {
+      if (String(existingHeader[col] || "").trim() !== expectedHeader[col]) {
+        throw new Error("閲覧状況一覧の見出しが一致しません: " + (col + 1) + "列目");
+      }
     }
 
-    if (dataRows.length > 0) {
-      // テキスト書式(@)のAPI呼び出しを7回から2回に集約して高速化
-      viewSheet.getRange(2, 6, dataRows.length, 2).setNumberFormat("@");  // F〜G列 (6〜7列目)
-      viewSheet.getRange(2, 10, dataRows.length, 5).setNumberFormat("@"); // J〜N列 (10〜14列目)
-      viewSheet.getRange(2, 1, dataRows.length, outputHeader.length).setValues(dataRows);
+    var existingLastRow = viewSheet.getLastRow();
+    viewSheet.getRange(2, 6, dataRows.length, hasLastCheckColumn ? 3 : 2).setNumberFormat("@");
+    viewSheet.getRange(2, hasLastCheckColumn ? 11 : 10, dataRows.length, 5).setNumberFormat("@");
+    viewSheet.getRange(2, 1, dataRows.length, expectedHeader.length).setValues(dataRows);
+    SpreadsheetApp.flush();
+    if (existingLastRow > dataRows.length + 1) {
+      viewSheet.getRange(dataRows.length + 2, 1, existingLastRow - dataRows.length - 1, expectedHeader.length).clearContent();
     }
 
     return {
