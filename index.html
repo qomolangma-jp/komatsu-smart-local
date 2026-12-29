@@ -386,8 +386,7 @@
       </div>
 
       <label>カテゴリ（複数選択可）</label>
-      <p class="under-label">役員、班長、マスターは運営側で設定いたします</p>
-      <div id="officerBadges" class="officer-badges" aria-live="polite"></div>
+      <p class="under-label">所属する団体をタッチしてください</p>
 
       <div class="checkbox-group ver-3">
         <label><input type="checkbox" name="role" value="公民館"> 公民館</label>
@@ -399,7 +398,11 @@
         <label><input type="checkbox" name="role" value="神社奉賛会"> 神社奉賛会</label>
       </div>
 
+
       <label>その他の所属</label>
+      <p class="under-label">役員、班長、マスターは運営側で設定いたします</p>
+      <div id="officerBadges" class="officer-badges" aria-live="polite"></div>
+
       <textarea name="other" rows="5" placeholder="例: 体育協会、消防団など"></textarea>
 
       <button type="button" id="submitBtn" onclick="submitData()">登録する</button>
