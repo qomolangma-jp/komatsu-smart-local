@@ -637,7 +637,10 @@
       const status = document.getElementById('status');
       const birthdaySelects = ['profileBirthYear', 'profileBirthMonth', 'profileBirthDay'].map(id => document.getElementById(id));
       FamilySettings.initDateSelects(...birthdaySelects);
-      
+      document.querySelectorAll('.radio-group input, .checkbox-group input').forEach(input => {
+        input.addEventListener('change', syncSelectableLabels);
+      });
+
       if (isLocalEnvironment()) {
         status.innerText = "ローカル環境で起動中...";
         syncSelectableLabels();
@@ -647,10 +650,6 @@
       const overlay = document.getElementById('loading-overlay');
       const loadingMessage = document.getElementById('loading-message');
       overlay.classList.add('visible');
-      document.querySelectorAll('.radio-group input, .checkbox-group input').forEach(input => {
-        input.addEventListener('change', syncSelectableLabels);
-      });
-
       showSafetyCheckReminder();
 
       try {
