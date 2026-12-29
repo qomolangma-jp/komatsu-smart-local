@@ -41,7 +41,6 @@
     }
     .distribution-item__name { margin: 0; overflow-wrap: anywhere; font-size: 1.1rem; font-weight: 800; }
     .distribution-item__address { margin: .55rem 0 0; color: var(--ink-700); font-size: .9rem; overflow-wrap: anywhere; }
-    .distribution-item__meta { margin: .3rem 0 0; color: var(--ink-500); font-size: .78rem; }
     .distribution-review-heading h2 { color: #92400e; }
     .distribution-review-note { margin: 0; color: #92400e; font-size: .82rem; }
     .distribution-confirm h2 { margin: 0 0 .25rem; font-size: 1rem; }
@@ -60,7 +59,7 @@
         <div class="app-header__brand-text"><div class="app-header__brand-title">小松</div><div class="app-header__brand-sub">Smart自治PJ</div></div>
       </div>
     </header>
-    <section class="app-toolbar"><div class="app-toolbar__inner"><h1 class="app-toolbar__title">配布物不要者一覧</h1></div></section>
+    <section class="app-toolbar"><div class="app-toolbar__inner"><h1 class="app-toolbar__title">配布物不要者一覧</h1><span id="localBadge" class="app-badge" hidden>ローカルモード</span></div></section>
     <section class="app-screen distribution-screen">
       <div id="loading" class="app-loading" role="status">
         <div class="app-loading__spinner" aria-hidden="true"></div>
@@ -68,6 +67,7 @@
       </div>
       <p id="status" class="error distribution-error" role="alert" hidden></p>
       <div id="content" class="app-section" hidden>
+        <p id="localNotice" class="distribution-intro" hidden>サンプルデータを表示しています。月次確定は実際には保存されません。</p>
         <p class="distribution-intro">配布不要と要確認の世帯を分けて表示します。氏名は登録者の代表です。</p>
         <div class="app-card distribution-controls">
           <label id="groupControl" hidden>班
@@ -109,7 +109,32 @@
   <script>
     const config = AppConfig.getRequiredPageConfig('distribution');
     const el = id => document.getElementById(id);
-    const api = (action, fields) => FamilySettings.request(config.gasUrl, liff.getAccessToken(), action, fields);
+    const isLocal = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1' || window.location.protocol === 'file:';
+    const localHouseholds = [
+      { group: '1', name: '山田 太郎（サンプル）', kana_2nd: 'ヤマダ', address: 'サンプル住所 1', member_count: 2, reduction: true, needs_review: false },
+      { group: '1', name: '佐藤 花子（サンプル）', kana_2nd: 'サトウ', address: 'サンプル住所 2', member_count: 1, reduction: true, needs_review: false },
+      { group: '2', name: '鈴木 一郎（サンプル）', kana_2nd: 'スズキ', address: 'サンプル住所 3', member_count: 2, reduction: true, needs_review: false },
+      { group: '1', name: '田中 次郎（サンプル）', kana_2nd: 'タナカ', address: 'サンプル住所 4', member_count: 2, reduction: false, needs_review: true }
+    ];
+    const localConfirmations = new Map();
+    async function api(action, fields) {
+      if (!isLocal) return FamilySettings.request(config.gasUrl, liff.getAccessToken(), action, fields);
+      if (action === 'distribution_list') {
+        const households = localHouseholds.filter(household => !fields.group || household.group === fields.group)
+          .sort((a, b) => a[fields.sort].localeCompare(b[fields.sort], 'ja') || a.name.localeCompare(b.name, 'ja'));
+        return { role: 'master', total_reduction: households.filter(household => household.reduction).length, households };
+      }
+      if (action === 'distribution_confirm') {
+        if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(fields.target_month)) throw new Error('対象月が正しくありません。');
+        if (/^[=+\-@]/.test(fields.note.trim())) throw new Error('備考が正しくありません。');
+        const previous = localConfirmations.get(fields.target_month);
+        if (previous) return { ...previous, already_confirmed: true };
+        const result = { target_month: fields.target_month, total_reduction: localHouseholds.filter(household => household.reduction).length, already_confirmed: false };
+        localConfirmations.set(fields.target_month, result);
+        return result;
+      }
+      throw new Error('未対応の操作です。');
+    }
     for (let group = 1; group <= 15; group++) {
       const option = document.createElement('option');
       option.value = String(group);
@@ -133,11 +158,8 @@
         const address = document.createElement('p');
         address.className = 'distribution-item__address';
         address.textContent = `住所：${household.address || '未設定'}`;
-        const members = document.createElement('p');
-        members.className = 'distribution-item__meta';
-        members.textContent = `登録者 ${household.member_count}人`;
         top.append(group, heading);
-        card.append(top, address, members);
+        card.append(top, address);
         list.appendChild(card);
       });
     }
@@ -195,7 +217,7 @@
       try {
         const result = await api('distribution_confirm', { target_month: month, note: el('note').value });
         el('confirmStatus').className = '';
-        el('confirmStatus').textContent = `${result.target_month}: ${result.total_reduction}部${result.already_confirmed ? '（確定済み）' : 'を確定しました'}`;
+        el('confirmStatus').textContent = `${result.target_month}: ${result.total_reduction}部${result.already_confirmed ? '（確定済み）' : 'を確定しました'}${isLocal ? '（ローカルのテストです。実際には保存されません）' : ''}`;
       } catch (error) {
         el('confirmStatus').className = 'error';
         el('confirmStatus').textContent = error.message || '確定に失敗しました。';
@@ -208,10 +230,15 @@
       try {
         const parts = new Intl.DateTimeFormat('en', { timeZone: 'Asia/Tokyo', year: 'numeric', month: '2-digit' }).formatToParts(new Date());
         el('month').value = `${parts.find(part => part.type === 'year').value}-${parts.find(part => part.type === 'month').value}`;
-        await liff.init({ liffId: config.liffId });
-        if (!liff.isLoggedIn()) {
-          liff.login({ redirectUri: window.location.href });
-          return;
+        if (isLocal) {
+          el('localBadge').hidden = false;
+          el('localNotice').hidden = false;
+        } else {
+          await liff.init({ liffId: config.liffId });
+          if (!liff.isLoggedIn()) {
+            liff.login({ redirectUri: window.location.href });
+            return;
+          }
         }
         await load();
       } catch (error) {

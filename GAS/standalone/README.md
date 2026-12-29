@@ -131,6 +131,11 @@ family ID. Verify the roster and link families before relying on counts.
 Invalid/missing groups or a family ID spanning groups stop the list and monthly
 confirmation rather than silently dropping records.
 
+The distribution page on `localhost`, `127.0.0.1`, or a `file:` URL uses
+sample data without LINE authentication or GAS requests. Filtering, sorting,
+and monthly confirmation can be previewed; confirmations are held only in the
+page and are never saved to the spreadsheet.
+
 Family invitations expire after 10 minutes and can be used once; only share them
 directly with the intended family member. Both accounts must have matching
 surname and group. A linked account can view, edit, and delete every child in
