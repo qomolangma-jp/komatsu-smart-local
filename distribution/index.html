@@ -9,13 +9,46 @@
   <script src="../common/app-config.js"></script>
   <script src="../common/family-settings.js"></script>
   <style>
-    .distribution-controls { display: flex; flex-wrap: wrap; gap: 12px; align-items: end; }
-    .distribution-controls label { display: grid; gap: 4px; font-size: .9rem; }
-    select, input, button { font: inherit; padding: 9px; }
-    .distribution-item { margin-top: 12px; }
-    .distribution-item p { margin: 6px 0; }
-    .review { color: #b45309; font-weight: bold; }
-    .error { color: #b91c1c; white-space: pre-wrap; }
+    body.app-page { margin: 0; }
+    .distribution-screen { color: var(--ink-800); font-family: system-ui, sans-serif; line-height: 1.5; }
+    .distribution-screen *, .distribution-screen *::before, .distribution-screen *::after { box-sizing: border-box; }
+    .distribution-controls { display: flex; flex-wrap: wrap; gap: .75rem; align-items: end; }
+    .distribution-controls label { display: grid; flex: 1 1 120px; gap: .3rem; min-width: 0; color: var(--ink-700); font-size: .8rem; font-weight: 700; }
+    .distribution-controls select, .distribution-controls input {
+      width: 100%; min-width: 0; min-height: 44px; padding: .6rem .7rem;
+      border: 1px solid var(--ink-300); border-radius: 10px; background: #fff; color: var(--ink-800); font: inherit;
+    }
+    .distribution-button {
+      min-height: 44px; padding: .6rem 1rem; border: 0; border-radius: 10px;
+      background: linear-gradient(135deg, var(--brand-600), var(--brand-green-600));
+      color: #fff; font: inherit; font-size: .85rem; font-weight: 800; cursor: pointer;
+    }
+    .distribution-button:disabled { opacity: .55; cursor: not-allowed; }
+    .distribution-screen :focus-visible { outline: 3px solid var(--brand-500); outline-offset: 2px; }
+    .distribution-intro { margin: 0; color: var(--ink-700); font-size: .85rem; }
+    .distribution-list-section { display: grid; gap: .65rem; }
+    .distribution-list-heading { display: flex; align-items: baseline; justify-content: space-between; gap: .5rem; }
+    .distribution-list-heading h2 { margin: 0; font-size: 1rem; color: var(--brand-900); }
+    .distribution-count { color: var(--ink-700); font-size: .85rem; font-weight: 700; white-space: nowrap; }
+    .distribution-count strong { color: var(--brand-700); font-size: 1.35rem; }
+    .distribution-list { display: grid; gap: .65rem; }
+    .distribution-item { border-left: 4px solid var(--brand-green-600); padding: .85rem 1rem; }
+    .distribution-item--review { border-left-color: var(--warning-500); background: var(--warning-50); }
+    .distribution-item__top { display: flex; align-items: baseline; flex-wrap: wrap; gap: .4rem .65rem; }
+    .distribution-item__group {
+      flex: none; padding: .15rem .5rem; border-radius: 999px;
+      background: var(--brand-50); color: var(--brand-700); font-size: .75rem; font-weight: 800;
+    }
+    .distribution-item__name { margin: 0; overflow-wrap: anywhere; font-size: 1.1rem; font-weight: 800; }
+    .distribution-item__address { margin: .55rem 0 0; color: var(--ink-700); font-size: .9rem; overflow-wrap: anywhere; }
+    .distribution-item__meta { margin: .3rem 0 0; color: var(--ink-500); font-size: .78rem; }
+    .distribution-review-heading h2 { color: #92400e; }
+    .distribution-review-note { margin: 0; color: #92400e; font-size: .82rem; }
+    .distribution-confirm h2 { margin: 0 0 .25rem; font-size: 1rem; }
+    .distribution-confirm > p { margin: 0 0 .75rem; color: var(--ink-700); font-size: .82rem; }
+    .distribution-confirm #confirmStatus:not(:empty) { margin: .75rem 0 0; }
+    .distribution-screen .error { color: #b91c1c; white-space: pre-wrap; }
+    .distribution-error { margin: 1rem; }
     [hidden] { display: none !important; }
   </style>
 </head>
@@ -28,9 +61,14 @@
       </div>
     </header>
     <section class="app-toolbar"><div class="app-toolbar__inner"><h1 class="app-toolbar__title">配布物不要者一覧</h1></div></section>
-    <section class="app-screen">
-      <p id="status" role="status">認証を確認しています…</p>
+    <section class="app-screen distribution-screen">
+      <div id="loading" class="app-loading" role="status">
+        <div class="app-loading__spinner" aria-hidden="true"></div>
+        <p id="loadingMessage">認証を確認しています…</p>
+      </div>
+      <p id="status" class="error distribution-error" role="alert" hidden></p>
       <div id="content" class="app-section" hidden>
+        <p class="distribution-intro">配布不要と要確認の世帯を分けて表示します。氏名は登録者の代表です。</p>
         <div class="app-card distribution-controls">
           <label id="groupControl" hidden>班
             <select id="group"><option value="">全班</option></select>
@@ -38,17 +76,30 @@
           <label>並び順
             <select id="sort"><option value="kana_2nd">姓のカナ順</option><option value="address">住所順</option></select>
           </label>
-          <button type="button" id="reload">更新</button>
+          <button type="button" id="reload" class="distribution-button">更新</button>
         </div>
-        <p id="summary"></p>
-        <div id="households"></div>
-        <div id="confirmPanel" class="app-card" hidden>
+        <section class="distribution-list-section" aria-labelledby="householdsTitle">
+          <div class="distribution-list-heading">
+            <h2 id="householdsTitle">配布に行かなくてよい世帯</h2>
+            <span id="summary" class="distribution-count"></span>
+          </div>
+          <div id="households" class="distribution-list"></div>
+        </section>
+        <section id="reviewSection" class="distribution-list-section" aria-labelledby="reviewTitle" hidden>
+          <div class="distribution-list-heading distribution-review-heading">
+            <h2 id="reviewTitle">要確認の世帯</h2>
+            <span id="reviewCount" class="distribution-count"></span>
+          </div>
+          <p class="distribution-review-note">配布を省略せず、世帯の配布希望を確認してください。</p>
+          <div id="reviewHouseholds" class="distribution-list"></div>
+        </section>
+        <div id="confirmPanel" class="app-card distribution-confirm" hidden>
           <h2>月次確定</h2>
           <p>確定済みの月は上書きされません。</p>
           <div class="distribution-controls">
             <label>対象月<input id="month" type="month"></label>
             <label>備考<input id="note" type="text"></label>
-            <button type="button" id="confirm">確定する</button>
+            <button type="button" id="confirm" class="distribution-button">確定する</button>
           </div>
           <p id="confirmStatus" role="status"></p>
         </div>
@@ -66,47 +117,68 @@
       el('group').appendChild(option);
     }
 
+    function renderHouseholds(list, households, needsReview) {
+      list.replaceChildren();
+      households.forEach(household => {
+        const card = document.createElement('article');
+        card.className = `app-card distribution-item${needsReview ? ' distribution-item--review' : ''}`;
+        const top = document.createElement('div');
+        top.className = 'distribution-item__top';
+        const group = document.createElement('span');
+        group.className = 'distribution-item__group';
+        group.textContent = `${household.group}班`;
+        const heading = document.createElement('h3');
+        heading.className = 'distribution-item__name';
+        heading.textContent = household.name || '氏名未設定';
+        const address = document.createElement('p');
+        address.className = 'distribution-item__address';
+        address.textContent = `住所：${household.address || '未設定'}`;
+        const members = document.createElement('p');
+        members.className = 'distribution-item__meta';
+        members.textContent = `登録者 ${household.member_count}人`;
+        top.append(group, heading);
+        card.append(top, address, members);
+        list.appendChild(card);
+      });
+    }
+
     function render(data) {
       el('groupControl').hidden = data.role !== 'master';
       el('confirmPanel').hidden = data.role !== 'master';
-      el('summary').textContent = `削減 ${data.total_reduction} 世帯（登録者数を表示）`;
-      const list = el('households');
-      list.replaceChildren();
-      if (!data.households.length) {
-        list.textContent = '該当する世帯はありません。';
-        return;
+      const households = data.households.filter(household => household.reduction && !household.needs_review);
+      const review = data.households.filter(household => household.needs_review);
+      const count = document.createElement('strong');
+      count.textContent = String(data.total_reduction);
+      el('summary').replaceChildren(count, ' 世帯');
+      renderHouseholds(el('households'), households, false);
+      if (!households.length) {
+        const empty = document.createElement('div');
+        empty.className = 'app-empty-state';
+        empty.textContent = '配布に行かなくてよい世帯はありません。';
+        el('households').appendChild(empty);
       }
-      data.households.forEach(household => {
-        const card = document.createElement('article');
-        card.className = 'app-card distribution-item';
-        const heading = document.createElement('strong');
-        heading.textContent = `${household.group}班 ${household.name || '氏名未設定'}`;
-        const address = document.createElement('p');
-        address.textContent = `住所: ${household.address || '未設定'} / 登録者: ${household.member_count}人`;
-        const flag = document.createElement('p');
-        flag.textContent = household.needs_review ? '要確認（紙配布あり）' : '紙不要（削減1部）';
-        if (household.needs_review) flag.className = 'review';
-        card.append(heading, address, flag);
-        list.appendChild(card);
-      });
+      el('reviewSection').hidden = !review.length;
+      el('reviewCount').textContent = `${review.length} 世帯`;
+      renderHouseholds(el('reviewHouseholds'), review, true);
     }
 
     async function load() {
       el('reload').disabled = true;
       el('group').disabled = true;
       el('sort').disabled = true;
-      el('status').textContent = '読み込み中…';
-      el('status').className = '';
+      el('loadingMessage').textContent = '配布一覧を読み込んでいます…';
+      el('loading').hidden = false;
+      el('status').hidden = true;
+      el('content').hidden = true;
       try {
         const result = await api('distribution_list', { group: el('group').value, sort: el('sort').value });
         render(result);
         el('content').hidden = false;
-        el('status').textContent = '';
       } catch (error) {
-        el('content').hidden = true;
-        el('status').className = 'error';
         el('status').textContent = error.message || '取得に失敗しました。';
+        el('status').hidden = false;
       } finally {
+        el('loading').hidden = true;
         el('reload').disabled = false;
         el('group').disabled = false;
         el('sort').disabled = false;
@@ -143,8 +215,9 @@
         }
         await load();
       } catch (error) {
-        el('status').className = 'error';
+        el('loading').hidden = true;
         el('status').textContent = error.message || '初期化に失敗しました。';
+        el('status').hidden = false;
       }
     }
     init();
