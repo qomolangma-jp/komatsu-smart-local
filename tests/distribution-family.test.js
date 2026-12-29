@@ -16,6 +16,7 @@ function createEnvironment(users = []) {
     constructor(headers, rows = []) {
       this.rows = [headers, ...rows.map(value => row(headers, value))];
     }
+    getParent() { return { getSpreadsheetTimeZone: () => 'MockSpreadsheetZone' }; }
     getLastRow() { return this.rows.length; }
     getDataRange() { return this.getRange(1, 1, this.rows.length, this.rows[0].length); }
     getRange(firstRow, firstCol, height = 1, width = 1) {
@@ -55,6 +56,7 @@ function createEnvironment(users = []) {
     Utilities: {
       getUuid: () => `00000000-0000-4000-8000-${String(++uuid).padStart(12, '0')}`,
       formatDate(_date, _zone, format) {
+        if (format === 'yyyy-MM-dd' && _zone === 'MockSpreadsheetZone') return _date.toISOString().slice(0, 10);
         if (format === 'yyyy-MM-dd') return '2026-12-26';
         if (format === 'yyyy-MM') return '2026-12';
         return '2026-12-26 12:00:00';
@@ -110,16 +112,51 @@ function user(id, group, last, digital, extra = {}) {
   env.sheets.users.getRange = (...args) => {
     const range = getRange(...args);
     const setValues = range.setValues.bind(range);
-    const getDisplayValues = range.getDisplayValues.bind(range);
+    const getValues = range.getValues.bind(range);
     range.setValues = values => { setValues(values); written = true; };
-    range.getDisplayValues = () => {
-      const values = getDisplayValues();
+    range.getValues = () => {
+      const values = getValues();
       if (written) values[0][memberHeaders.indexOf('birthday')] = '';
       return values;
     };
     return range;
   };
   assert.throws(() => env.context.handleMemberProfileUpsert({ birthday: '2000-02-29', gender: '女' }, 'a'), /保存を確認/);
+}
+
+{
+  const env = createEnvironment([user('a', '1', '山田', '1')]);
+  const sheet = env.sheets.users;
+  const birthdayIndex = memberHeaders.indexOf('birthday');
+  const getRange = sheet.getRange.bind(sheet);
+  const storeAsDate = row => {
+    if (typeof row[birthdayIndex] === 'string' && row[birthdayIndex]) {
+      row[birthdayIndex] = new Date(`${row[birthdayIndex]}T00:00:00Z`);
+    }
+  };
+  sheet.getRange = (...args) => {
+    const range = getRange(...args);
+    const setValues = range.setValues.bind(range);
+    range.setNumberFormat = () => { throw new Error('型付きの列でセルの数値形式を設定することはできません'); };
+    range.setValues = values => {
+      setValues(values);
+      storeAsDate(sheet.rows[args[0] - 1]);
+    };
+    return range;
+  };
+  const appendRow = sheet.appendRow.bind(sheet);
+  sheet.appendRow = values => { appendRow(values); storeAsDate(sheet.rows.at(-1)); };
+
+  const result = env.context.handleMemberProfileUpsert({ birthday: '2000-02-29', gender: '女' }, 'a');
+  assert.deepEqual(Array.from(result.verified_fields), ['birthday', 'gender']);
+  assert.equal(env.context.getMemberSelf_('a').profile.birthday, '2000-02-29');
+  env.context.handleMemberProfileUpsert({ birthday: '', gender: '' }, 'a');
+  assert.equal(env.context.getMemberSelf_('a').profile.birthday, '');
+  env.context.handleMemberProfileUpsert({
+    name_2nd: '田中', name_1st: '太郎', group: '1', is_digital: '1',
+    birthday: '1990-01-02', gender: '男'
+  }, 'new-user');
+  assert.equal(env.context.getMemberSelf_('new-user').profile.birthday, '1990-01-02');
 }
 
 {

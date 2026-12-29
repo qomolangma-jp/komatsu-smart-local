@@ -85,8 +85,8 @@ existing columns and their data; add `family_id` to `users` if missing.
 Create the two new tabs with these headers; they are not created automatically.
 Use text format for `birth_date` (`YYYY-MM-DD`) and `target_month` (`YYYY-MM`).
 Profile `birthday` and `gender` are optional; add both columns before deploying.
-Store `birthday` as text in `YYYY-MM-DD` format and `gender` as `男`, `女`,
-or empty. These personal fields are returned only with the authenticated
+The `birthday` column may contain dates or `YYYY-MM-DD` text; `gender` is `男`,
+`女`, or empty. These personal fields are returned only with the authenticated
 member's own profile. The profile's categories continue to use `role`;
 `family_id` is assigned by family linking rather than entered in the form.
 After a profile update the GAS reads back `birthday` and `gender` and reports

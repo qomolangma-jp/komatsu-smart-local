@@ -162,18 +162,14 @@ function handleMemberProfileUpsert(payload, lineId) {
     if (!member || !row[table.map.created_at]) row[table.map.created_at] = new Date();
     row[table.map.updated_at] = new Date();
     var targetRow = member ? member._row : table.sheet.getLastRow() + 1;
-    if (birthday !== undefined) {
-      table.sheet.getRange(targetRow, table.map.birthday + 1).setNumberFormat("@");
-    }
     if (member) table.sheet.getRange(targetRow, 1, 1, row.length).setValues([row]);
     else table.sheet.appendRow(row);
     SpreadsheetApp.flush();
     var savedFields = [];
     if (birthday !== undefined || gender !== undefined) {
-      var savedRow = table.sheet.getRange(targetRow, 1, 1, table.headers.length).getDisplayValues()[0];
+      var savedRow = table.sheet.getRange(targetRow, 1, 1, table.headers.length).getValues()[0];
       if (birthday !== undefined) {
-        var savedBirthday = String(savedRow[table.map.birthday] || "").trim();
-        if (savedBirthday) savedBirthday = normalizeBirthDate_(savedBirthday);
+        var savedBirthday = normalizeMemberBirthday_(savedRow[table.map.birthday], table.sheet);
         if (savedBirthday !== birthday) throw new Error("生年月日の保存を確認できませんでした。");
         savedFields.push("birthday");
       }
@@ -275,7 +271,8 @@ function getMemberSelf_(userId) {
   ["line_name", "name_1st", "name_2nd", "kana_1st", "kana_2nd", "group", "address", "is_digital", "role", "other", "gender"].forEach(function (key) {
     profile[key] = member[key];
   });
-  profile.birthday = member.birthday ? normalizeBirthDate_(member.birthday) : "";
+  var birthdayValue = table.sheet.getRange(member._row, table.map.birthday + 1).getValues()[0][0];
+  profile.birthday = normalizeMemberBirthday_(birthdayValue, table.sheet);
   var roles = memberStaffRoles_(member);
   return {
     registered: true,
@@ -351,6 +348,15 @@ function linkFamily_(userId, inviteCode) {
 
 function readChildrenTable_() {
   return readTable_(APP_CONFIG.sheets.children, ["child_id", "family_id", "group", "name", "birth_date", "updated_by", "updated_at"]);
+}
+
+function normalizeMemberBirthday_(value, sheet) {
+  if (!value) return "";
+  if (Object.prototype.toString.call(value) === "[object Date]") {
+    if (isNaN(value.getTime())) throw new Error("生年月日が正しくありません。");
+    value = Utilities.formatDate(value, sheet.getParent().getSpreadsheetTimeZone(), "yyyy-MM-dd");
+  }
+  return normalizeBirthDate_(value);
 }
 
 function normalizeBirthDate_(value) {
