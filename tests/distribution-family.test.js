@@ -4,7 +4,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 const memberHeaders = ['created_at', 'line_id', 'line_name', 'name_2nd', 'name_1st', 'kana_2nd', 'kana_1st', 'group', 'address', 'is_digital', 'can_view_notice', 'updated_at', 'role', 'alert', 'other', 'family_id', '役員', '班長', 'master', 'birthday', 'gender'];
-const childHeaders = ['child_id', 'family_id', 'group', 'name', 'birth_date', 'updated_by', 'updated_at'];
+const childHeaders = ['child_id', 'family_id', 'group', 'name', 'kana', 'birth_date', 'updated_by', 'updated_at', 'family_name'];
 const historyHeaders = ['target_month', 'confirmed_at', 'total_reduction', ...Array.from({ length: 15 }, (_, i) => `group_${i + 1}`), 'note'];
 
 function row(headers, data) {
@@ -198,11 +198,59 @@ function user(id, group, last, digital, extra = {}) {
   assert.equal(env.context.linkFamily_('a', code).preference_mismatch, true);
   assert.equal(env.context.listChildren_('b').children[0].name, '子');
   assert.throws(() => env.context.linkFamily_('a', code), /expired or invalid/);
-  env.context.saveChild_('b', { child_id: 'child', name: '子供', birth_date: '2020-04-01' });
+  env.context.saveChild_('b', { child_id: 'child', name: '子供', kana: 'コドモ', birth_date: '2020-04-01' });
   assert.equal(env.context.listChildren_('a').children[0].name, '子供');
+  assert.equal(env.context.listChildren_('a').children[0].kana, 'コドモ');
+  assert.equal(env.sheets.children.rows[1][childHeaders.indexOf('family_name')], '山田（a・b）');
+  env.context.saveChild_('a', { child_id: 'child', name: '子供', birth_date: '2020-04-01' });
+  assert.equal(env.context.listChildren_('b').children[0].kana, 'コドモ');
+  env.context.handleMemberProfileUpsert({ name_1st: '変更' }, 'a');
+  assert.equal(env.sheets.children.rows[1][childHeaders.indexOf('family_name')], '山田（変更・b）');
   assert.throws(() => env.context.deleteChild_('outsider', 'child'), /見つかりません/);
   env.context.deleteChild_('a', 'child');
   assert.equal(env.context.listChildren_('b').children.length, 0);
+}
+
+{
+  const env = createEnvironment([
+    user('a', '1', '山田', '1', { family_id: 'fa' }),
+    user('b', '1', '山田', '1', { family_id: 'fa' }),
+    user('c', '2', '田中', '1', { family_id: 'fc' })
+  ]);
+  env.sheets.children.appendRow(row(childHeaders, { child_id: '1', family_id: 'fa', name: '子', birth_date: '2020-04-02' }));
+  env.sheets.children.appendRow(row(childHeaders, { child_id: '2', family_id: 'fc', name: '子', birth_date: '2020-04-02', family_name: '旧' }));
+  env.sheets.children.appendRow(row(childHeaders, { child_id: '3', family_id: 'missing', name: '子', birth_date: '2020-04-02' }));
+  assert.throws(() => env.context.syncChildrenFamilyNames(), /一致する家族がいません/);
+  assert.equal(env.sheets.children.rows[1][childHeaders.indexOf('family_name')], '');
+  env.sheets.children.deleteRow(4);
+  assert.equal(env.context.syncChildrenFamilyNames().updated, 2);
+  assert.equal(env.sheets.children.rows[1][childHeaders.indexOf('family_name')], '山田（a・b）');
+  assert.equal(env.sheets.children.rows[2][childHeaders.indexOf('family_name')], '田中（c）');
+  assert.equal(env.context.syncChildrenFamilyNames().updated, 0);
+  assert.throws(() => env.context.saveChild_('a', { name: '子', kana: '=式', birth_date: '2020-04-02' }), /フリガナ/);
+}
+
+{
+  const env = createEnvironment([user('a', '1', '山田', '1', { family_id: 'fa' })]);
+  const sheet = env.sheets.children;
+  const birthIndex = childHeaders.indexOf('birth_date');
+  const getRange = sheet.getRange.bind(sheet);
+  sheet.getRange = (...args) => {
+    const range = getRange(...args);
+    const setValues = range.setValues.bind(range);
+    range.setNumberFormat = () => { throw new Error('typed column'); };
+    range.setValues = values => {
+      setValues(values);
+      if (args[1] === 1 && values[0][birthIndex]) {
+        sheet.rows[args[0] - 1][birthIndex] = new Date(`${values[0][birthIndex]}T00:00:00Z`);
+      }
+    };
+    return range;
+  };
+  env.context.saveChild_('a', { name: '子', kana: 'コ', birth_date: '2020-04-02' });
+  const child = env.context.listChildren_('a').children[0];
+  assert.equal(child.birth_date, '2020-04-02');
+  assert.equal(child.kana, 'コ');
 }
 
 {

@@ -50,6 +50,7 @@
     function clearEdit() {
       editingId = '';
       el('childName').value = '';
+      el('childKana').value = '';
       ['birthYear', 'birthMonth', 'birthDay'].forEach(id => { el(id).value = ''; });
       el('childSave').textContent = '子供を追加';
       el('childCancel').hidden = true;
@@ -73,13 +74,14 @@
         const row = document.createElement('div');
         row.className = 'family-child';
         const label = document.createElement('div');
-        label.textContent = `${child.name}（${child.birth_date}・${child.grade}）`;
+        label.textContent = `${child.name}${child.kana ? `（${child.kana}）` : ''}｜${child.birth_date}・${child.grade}`;
         const edit = document.createElement('button');
         edit.type = 'button';
         edit.textContent = '編集';
         edit.addEventListener('click', () => {
           editingId = child.child_id;
           el('childName').value = child.name;
+          el('childKana').value = child.kana || '';
           const parts = child.birth_date.split('-');
           el('birthYear').value = parts[0];
           el('birthMonth').value = parts[1];
@@ -128,9 +130,10 @@
     }));
     el('childSave').addEventListener('click', event => run(event.currentTarget, async () => {
       const name = el('childName').value.trim();
+      const kana = el('childKana').value.trim();
       const parts = ['birthYear', 'birthMonth', 'birthDay'].map(id => el(id).value);
       if (!name || parts.some(part => !part)) throw new Error('氏名と生年月日を入力してください。');
-      await api('children_save', { child_id: editingId, name, birth_date: parts.join('-') });
+      await api('children_save', { child_id: editingId, name, kana, birth_date: parts.join('-') });
       clearEdit();
       await refreshChildren();
       setStatus('子供情報を保存しました。');

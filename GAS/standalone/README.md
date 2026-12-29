@@ -77,13 +77,14 @@ existing columns and their data; add `family_id` to `users` if missing.
   `kana_2nd`, `kana_1st`, `group`, `address`, `is_digital`, `can_view_notice`,
   `updated_at`, `role`, `alert`, `other`, `family_id`, `役員`, `班長`, `master`,
   `birthday`, `gender`.
-- `children`: `child_id`, `family_id`, `group`, `name`, `birth_date`,
-  `updated_by`, `updated_at`.
+- `children`: `child_id`, `family_id`, `group`, `name`, `kana`, `birth_date`,
+  `updated_by`, `updated_at`, `family_name`.
 - `distribution_history`: `target_month`, `confirmed_at`, `total_reduction`,
   `group_1` through `group_15`, `note`.
 
 Create the two new tabs with these headers; they are not created automatically.
-Use text format for `birth_date` (`YYYY-MM-DD`) and `target_month` (`YYYY-MM`).
+Use dates or `YYYY-MM-DD` text for `birth_date`, and text for `target_month`
+(`YYYY-MM`).
 Profile `birthday` and `gender` are optional; add both columns before deploying.
 The `birthday` column may contain dates or `YYYY-MM-DD` text; `gender` is `男`,
 `女`, or empty. These personal fields are returned only with the authenticated
@@ -139,6 +140,16 @@ if an operation fails midway, inspect both sheets and reconcile before retrying.
 Changing the group of an account with a family ID requires a sheet administrator
 to update the entire family and its children consistently.
 
+Add `kana` and `family_name` headers to `children` before deploying this version.
+Furigana is optional; existing blank values are retained. `family_name` is a
+display label built from linked users, for example `山田（太郎・花子）`; for
+different surnames it lists full names. New or edited child records, family
+links and member name changes update the label. To populate existing rows,
+back up the member spreadsheet and run `syncChildrenFamilyNames` once in the
+GAS editor after deployment. It validates all family IDs and names before
+writing; resolve any reported missing family or name first. Since Sheets writes
+are not transactional, inspect the sheet before retrying if a write fails.
+
 Run `installDistributionMonthlyTrigger` once from the GAS editor, authorize it,
 and verify the installed trigger. It schedules `runMonthlyDistributionConfirmation`
 on the 15th around 09:00 Asia/Tokyo; Apps Script can delay execution. The target
@@ -161,7 +172,7 @@ The new actions all use POST JSON with `action` and `liff_token`. They return
 `{ok:true,action,data}` or `{ok:false,action,error:{message,details}}`.
 Actions: `member_self_get`, `family_invite_create`, `family_link` (`invite_code`),
 `family_get`, `children_list`, `children_save` (`child_id` for edits, `name`,
-`birth_date`), `children_delete` (`child_id`), `distribution_list` (optional
+`birth_date`, optional `kana`), `children_delete` (`child_id`), `distribution_list` (optional
 `group`, `sort` = `kana_2nd` or `address`), and `distribution_confirm`
 (`target_month`, optional `note`). Only masters may confirm; leaders can only
 list their own group. Data for another group is never returned to a leader.

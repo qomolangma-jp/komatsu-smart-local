@@ -50,3 +50,45 @@ test('initializes independent year, month and day selects for profile and childr
   assert.equal(selects[1].options[2].value, '02');
   assert.equal(selects[2].options[29].value, '29');
 });
+
+test('child editing restores furigana and sends it when saving', async () => {
+  function node() {
+    return {
+      value: '', children: [], listeners: {}, classList: { toggle() {} },
+      appendChild(child) { this.children.push(child); },
+      append(...children) { this.children.push(...children); },
+      replaceChildren() { this.children = []; },
+      addEventListener(event, callback) { this.listeners[event] = callback; }
+    };
+  }
+  const ids = ['familySettings', 'familyStatus', 'birthYear', 'birthMonth', 'birthDay',
+    'childName', 'childKana', 'childSave', 'childCancel', 'familyMembers', 'familyWarning',
+    'childrenList', 'inviteCreate', 'inviteCodeOut', 'inviteCodeIn', 'inviteJoin'];
+  const elements = Object.fromEntries(ids.map(id => [id, node()]));
+  let saved;
+  const context = vm.createContext({
+    window: {},
+    document: { getElementById: id => elements[id], createElement: node },
+    fetch: async (_url, options) => {
+      const request = JSON.parse(options.body);
+      let data = {};
+      if (request.action === 'family_get') data = { members: [], preference_mismatch: false };
+      if (request.action === 'children_list') {
+        data = { children: [{ child_id: 'c1', name: '花子', kana: 'ハナコ', birth_date: '2020-04-02', grade: '小1' }] };
+      }
+      if (request.action === 'children_save') saved = request;
+      return { ok: true, json: async () => ({ ok: true, data }) };
+    }
+  });
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'common', 'family-settings.js'), 'utf8'), context);
+  await context.window.FamilySettings.init('test', () => 'token');
+  const child = elements.childrenList.children[0];
+  assert.match(child.children[0].textContent, /ハナコ/);
+  child.children[1].listeners.click();
+  assert.equal(elements.childKana.value, 'ハナコ');
+  elements.childKana.value = 'ハナコ２';
+  await elements.childSave.listeners.click({ currentTarget: elements.childSave });
+  assert.equal(saved.kana, 'ハナコ２');
+  assert.equal(saved.child_id, 'c1');
+  assert.equal(elements.childKana.value, '');
+});

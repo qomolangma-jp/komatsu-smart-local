@@ -100,14 +100,20 @@
     .family-panel { margin-top: 24px; padding: 16px; border: 1px solid #cbd5e1; border-radius: 16px; background: #f8fafc; }
     .family-panel h2 { font-size: 1rem; margin: 0 0 8px; }
     .family-panel p, .family-panel li { font-size: .9rem; line-height: 1.6; }
+    .family-steps { padding-left: 1.5em; margin: 8px 0 16px; }
     .family-panel button { margin-top: 10px; }
+    .child-panel { margin-top: 24px; padding: 16px; border: 1px solid #bae6fd; border-radius: 16px; background: #fff; }
+    .child-panel h2 { color: #075985; font-size: 1.05rem; }
+    .child-panel label { margin-top: 16px; }
+    .child-panel input, .child-panel select { background: #fff; }
+    .child-list { margin: 12px 0; }
     .date-selects { display: flex; gap: 8px; }
     .date-selects select { min-width: 0; }
     .family-warning { color: #b45309; font-weight: bold; }
     .family-error { color: #b91c1c; }
-    .family-child { border-top: 1px solid #cbd5e1; padding: 8px 0; }
-    .family-child button { width: auto; margin: 4px 8px 0 0; padding: 8px 14px; }
-    .distribution-link { display: block; padding: 12px; margin-top: 16px; border-radius: 14px; text-align: center; background: #0a6eb8; color: white; font-weight: bold; }
+    .family-child { border: 1px solid #e2e8f0; border-radius: 12px; padding: 12px; margin-bottom: 8px; background: #f8fafc; }
+    .family-child button { width: auto; margin: 8px 8px 0 0; padding: 8px 14px; }
+    .distribution-link { display: block; padding: 12px; margin-top: 16px; border: 1px solid #eab308; border-radius: 14px; text-align: center; background: #fef08a; color: #713f12; font-weight: bold; }
     .distribution-link[hidden] { display: none; }
     label { display: block; margin-top: 22px; font-weight: 800; color: #334155; }
     .under-label{ font-size: 0.9em; margin-top: 5px; }
@@ -411,7 +417,12 @@
     <a id="distributionLink" class="distribution-link" href="./distribution/" hidden>配布物不要者一覧</a>
     <section id="familySettings" class="family-panel" hidden>
       <h2>家族設定</h2>
-      <p>連携コードを同じ世帯の方に直接共有してください。有効期限は10分、1回限りです。</p>
+      <ol class="family-steps">
+        <li>家族の一人が連携コードを発行します。</li>
+        <li>コードを同じ世帯の方に直接伝えます。</li>
+        <li>受け取った方がコードを入力し、「家族と連携」を押します。</li>
+      </ol>
+      <p>事前に全員の登録が必要です。氏と班が一致する方同士で連携できます。コードは10分間有効で、1回だけ使えます。</p>
       <button type="button" id="inviteCreate">連携コードを発行</button>
       <label for="inviteCodeOut">発行したコード</label>
       <input id="inviteCodeOut" type="text" readonly>
@@ -420,18 +431,23 @@
       <button type="button" id="inviteJoin">家族と連携</button>
       <p id="familyMembers"></p>
       <p id="familyWarning" class="family-warning" hidden>世帯内で配布希望が異なります。紙の配布についてご確認ください。</p>
-      <h2>子供会名簿</h2>
-      <div id="childrenList"></div>
-      <label for="childName">氏名</label>
-      <input id="childName" type="text" maxlength="100">
-      <label for="birthYear">生年月日</label>
-      <div class="date-selects">
-        <select id="birthYear" aria-label="生年"></select>
-        <select id="birthMonth" aria-label="生月"></select>
-        <select id="birthDay" aria-label="生日"></select>
-      </div>
-      <button type="button" id="childSave">子供を追加</button>
-      <button type="button" id="childCancel" hidden>編集をキャンセル</button>
+      <section class="child-panel" aria-labelledby="childrenTitle">
+        <h2 id="childrenTitle">子供会名簿</h2>
+        <p>お子さんの情報を登録・編集できます。連携した家族も確認できます。</p>
+        <div id="childrenList" class="child-list"></div>
+        <label for="childName">お子さんの氏名</label>
+        <input id="childName" type="text" maxlength="100" placeholder="例: 花子">
+        <label for="childKana">フリガナ（任意）</label>
+        <input id="childKana" type="text" maxlength="100" placeholder="例: ハナコ">
+        <label for="birthYear">生年月日</label>
+        <div class="date-selects">
+          <select id="birthYear" aria-label="生年"></select>
+          <select id="birthMonth" aria-label="生月"></select>
+          <select id="birthDay" aria-label="生日"></select>
+        </div>
+        <button type="button" id="childSave">子供を追加</button>
+        <button type="button" id="childCancel" hidden>編集をキャンセル</button>
+      </section>
       <p id="familyStatus" role="status"></p>
     </section>
     </div>

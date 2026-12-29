@@ -158,12 +158,27 @@ function handleMemberProfileUpsert(payload, lineId) {
         ["1", "2", "3"].indexOf(String(row[table.map.is_digital] || "")) < 0) {
       throw new Error("氏名・班・配布希望を入力してください。");
     }
+    var childrenForRename = null;
+    var renamedFamily = "";
+    if (member && member.family_id &&
+        (String(row[table.map.name_2nd]).trim() !== member.name_2nd || String(row[table.map.name_1st]).trim() !== member.name_1st)) {
+      var renamedMembers = familyMembers_(table, member).map(function (item) {
+        return item._row === member._row
+          ? { name_2nd: String(row[table.map.name_2nd]).trim(), name_1st: String(row[table.map.name_1st]).trim() }
+          : item;
+      });
+      renamedFamily = familyName_(renamedMembers);
+      childrenForRename = readChildrenTable_();
+    }
     row[table.map.line_id] = lineId;
     if (!member || !row[table.map.created_at]) row[table.map.created_at] = new Date();
     row[table.map.updated_at] = new Date();
     var targetRow = member ? member._row : table.sheet.getLastRow() + 1;
     if (member) table.sheet.getRange(targetRow, 1, 1, row.length).setValues([row]);
     else table.sheet.appendRow(row);
+    if (childrenForRename) {
+      updateChildrenFamilyName_(childrenForRename, [member.family_id], renamedFamily);
+    }
     SpreadsheetApp.flush();
     var savedFields = [];
     if (birthday !== undefined || gender !== undefined) {
@@ -286,6 +301,26 @@ function familyMembers_(table, member) {
   return member.family_id ? table.rows.filter(function (row) { return row.family_id === member.family_id; }) : [member];
 }
 
+function familyName_(members) {
+  if (!members.length || members.some(function (member) { return !member.name_2nd || !member.name_1st; })) {
+    throw new Error("世帯名の作成に必要な家族の氏名がありません。");
+  }
+  var sameSurname = members.every(function (member) { return member.name_2nd === members[0].name_2nd; });
+  var name = sameSurname
+    ? members[0].name_2nd + "（" + members.map(function (member) { return member.name_1st; }).join("・") + "）"
+    : members.map(function (member) { return member.name_2nd + " " + member.name_1st; }).join("・");
+  if (/^[=+\-@]/.test(name)) throw new Error("世帯名が正しくありません。");
+  return name;
+}
+
+function updateChildrenFamilyName_(table, familyIds, familyName) {
+  table.rows.forEach(function (row) {
+    if (familyIds.indexOf(row.family_id) >= 0 && row.family_name !== familyName) {
+      table.sheet.getRange(row._row, table.map.family_name + 1).setValue(familyName);
+    }
+  });
+}
+
 function getFamily_(userId) {
   var table = readMemberTable_();
   var member = findMember_(table, userId, true);
@@ -329,12 +364,12 @@ function linkFamily_(userId, inviteCode) {
     if (affected.some(function (row) { return row.group !== self.group; })) throw new Error("世帯内の班が一致しません。");
     var familyId = other.family_id || self.family_id || Utilities.getUuid();
     var oldIds = ids.filter(function (id) { return id !== familyId; });
-    var children = oldIds.length ? readChildrenTable_() : null;
-    if (children) {
-      children.rows.forEach(function (row) {
-        if (oldIds.indexOf(row.family_id) >= 0) children.sheet.getRange(row._row, children.map.family_id + 1).setValue(familyId);
-      });
-    }
+    var familyName = familyName_(affected);
+    var children = readChildrenTable_();
+    children.rows.forEach(function (row) {
+      if (oldIds.indexOf(row.family_id) >= 0) children.sheet.getRange(row._row, children.map.family_id + 1).setValue(familyId);
+    });
+    updateChildrenFamilyName_(children, ids, familyName);
     affected.forEach(function (row) {
       if (row.family_id !== familyId) table.sheet.getRange(row._row, table.map.family_id + 1).setValue(familyId);
     });
@@ -347,7 +382,37 @@ function linkFamily_(userId, inviteCode) {
 }
 
 function readChildrenTable_() {
-  return readTable_(APP_CONFIG.sheets.children, ["child_id", "family_id", "group", "name", "birth_date", "updated_by", "updated_at"]);
+  return readTable_(APP_CONFIG.sheets.children, ["child_id", "family_id", "group", "name", "kana", "birth_date", "updated_by", "updated_at", "family_name"]);
+}
+
+function syncChildrenFamilyNames() {
+  var lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    var members = readMemberTable_();
+    var children = readChildrenTable_();
+    var names = Object.create(null);
+    children.rows.forEach(function (child) {
+      if (!child.child_id && !child.family_id) return;
+      if (!child.family_id) throw new Error("children " + child._row + "行目のfamily_idがありません。");
+      if (!Object.prototype.hasOwnProperty.call(names, child.family_id)) {
+        var family = members.rows.filter(function (member) { return member.family_id === child.family_id; });
+        if (!family.length) throw new Error("children " + child._row + "行目のfamily_idに一致する家族がいません。");
+        names[child.family_id] = familyName_(family);
+      }
+    });
+    var updated = 0;
+    children.rows.forEach(function (child) {
+      if (child.family_id && child.family_name !== names[child.family_id]) {
+        children.sheet.getRange(child._row, children.map.family_name + 1).setValue(names[child.family_id]);
+        updated++;
+      }
+    });
+    SpreadsheetApp.flush();
+    return { updated: updated };
+  } finally {
+    lock.releaseLock();
+  }
 }
 
 function normalizeMemberBirthday_(value, sheet) {
@@ -384,20 +449,27 @@ function childGrade_(birthDate, today) {
   return "対象年齢外";
 }
 
-function childOutput_(row) {
-  var date = normalizeBirthDate_(row.birth_date);
-  return { child_id: row.child_id, name: row.name, birth_date: date, grade: childGrade_(date) };
+function childOutput_(row, sheet) {
+  var date = normalizeMemberBirthday_(row.birth_date, sheet);
+  return { child_id: row.child_id, name: row.name, kana: row.kana, birth_date: date, grade: childGrade_(date) };
 }
 
 function listChildren_(userId) {
   var member = findMember_(readMemberTable_(), userId, true);
   var table = readChildrenTable_();
-  return { children: member.family_id ? table.rows.filter(function (row) { return row.family_id === member.family_id; }).map(childOutput_) : [] };
+  if (!member.family_id) return { children: [] };
+  var birthValues = table.rows.length ? table.sheet.getRange(2, table.map.birth_date + 1, table.rows.length, 1).getValues() : [];
+  return { children: table.rows.filter(function (row) { return row.family_id === member.family_id; }).map(function (row) {
+    row.birth_date = birthValues[row._row - 2][0];
+    return childOutput_(row, table.sheet);
+  }) };
 }
 
 function saveChild_(userId, input) {
   var name = String(input.name || "").trim();
   if (!name || /^[=+\-@]/.test(name)) throw new Error("氏名が正しくありません。");
+  var kana = input.kana === undefined ? undefined : String(input.kana || "").trim();
+  if (kana !== undefined && (kana.length > 100 || /^[=+\-@]/.test(kana))) throw new Error("フリガナが正しくありません。");
   var birth = normalizeBirthDate_(input.birth_date);
   var lock = LockService.getScriptLock();
   lock.waitLock(10000);
@@ -409,17 +481,18 @@ function saveChild_(userId, input) {
     var id = String(input.child_id || "").trim();
     var matches = id ? table.rows.filter(function (row) { return row.child_id === id; }) : [];
     if (id && (matches.length !== 1 || !member.family_id || matches[0].family_id !== member.family_id)) throw new Error("子供情報が見つかりません。");
+    var familyName = familyName_(familyMembers_(members, member));
     var familyId = member.family_id || Utilities.getUuid();
     if (!member.family_id) members.sheet.getRange(member._row, members.map.family_id + 1).setValue(familyId);
     var row = matches.length ? table.sheet.getRange(matches[0]._row, 1, 1, table.headers.length).getValues()[0] : new Array(table.headers.length).fill("");
     id = id || Utilities.getUuid();
-    var fields = { child_id: id, family_id: familyId, group: member.group, name: name, birth_date: birth, updated_by: userId, updated_at: new Date() };
+    var fields = { child_id: id, family_id: familyId, group: member.group, name: name, birth_date: birth, updated_by: userId, updated_at: new Date(), family_name: familyName };
+    if (kana !== undefined) fields.kana = kana;
     Object.keys(fields).forEach(function (key) { row[table.map[key]] = fields[key]; });
     var targetRow = matches.length ? matches[0]._row : table.sheet.getLastRow() + 1;
-    table.sheet.getRange(targetRow, table.map.birth_date + 1).setNumberFormat("@");
     table.sheet.getRange(targetRow, 1, 1, row.length).setValues([row]);
     SpreadsheetApp.flush();
-    return { child: { child_id: id, name: name, birth_date: birth, grade: childGrade_(birth) } };
+    return { child: { child_id: id, name: name, kana: String(row[table.map.kana] || ""), birth_date: birth, grade: childGrade_(birth) } };
   } finally {
     lock.releaseLock();
   }
