@@ -800,6 +800,15 @@
           });
           const result = await response.json();
           if (result.status === 'success') {
+            if (!Array.isArray(result.verified_fields) ||
+                !['birthday', 'gender'].every(field => result.verified_fields.includes(field))) {
+              showModal({
+                title: '保存確認エラー',
+                message: '生年月日・性別の保存を確認できませんでした。他の項目は保存されている可能性があります。GASのWebアプリを最新版に再デプロイしてください。',
+                type: 'error'
+              });
+              return;
+            }
             showModal({
               title: '登録完了',
               message: '登録が完了しました。',

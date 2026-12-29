@@ -161,13 +161,28 @@ function handleMemberProfileUpsert(payload, lineId) {
     row[table.map.line_id] = lineId;
     if (!member || !row[table.map.created_at]) row[table.map.created_at] = new Date();
     row[table.map.updated_at] = new Date();
+    var targetRow = member ? member._row : table.sheet.getLastRow() + 1;
     if (birthday !== undefined) {
-      table.sheet.getRange(member ? member._row : table.sheet.getLastRow() + 1, table.map.birthday + 1).setNumberFormat("@");
+      table.sheet.getRange(targetRow, table.map.birthday + 1).setNumberFormat("@");
     }
-    if (member) table.sheet.getRange(member._row, 1, 1, row.length).setValues([row]);
+    if (member) table.sheet.getRange(targetRow, 1, 1, row.length).setValues([row]);
     else table.sheet.appendRow(row);
     SpreadsheetApp.flush();
-    return { status: "success" };
+    var savedFields = [];
+    if (birthday !== undefined || gender !== undefined) {
+      var savedRow = table.sheet.getRange(targetRow, 1, 1, table.headers.length).getDisplayValues()[0];
+      if (birthday !== undefined) {
+        var savedBirthday = String(savedRow[table.map.birthday] || "").trim();
+        if (savedBirthday) savedBirthday = normalizeBirthDate_(savedBirthday);
+        if (savedBirthday !== birthday) throw new Error("生年月日の保存を確認できませんでした。");
+        savedFields.push("birthday");
+      }
+      if (gender !== undefined) {
+        if (String(savedRow[table.map.gender] || "").trim() !== gender) throw new Error("性別の保存を確認できませんでした。");
+        savedFields.push("gender");
+      }
+    }
+    return { status: "success", verified_fields: savedFields };
   } finally {
     lock.releaseLock();
   }

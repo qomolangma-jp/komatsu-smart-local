@@ -89,6 +89,10 @@ Store `birthday` as text in `YYYY-MM-DD` format and `gender` as `男`, `女`,
 or empty. These personal fields are returned only with the authenticated
 member's own profile. The profile's categories continue to use `role`;
 `family_id` is assigned by family linking rather than entered in the form.
+After a profile update the GAS reads back `birthday` and `gender` and reports
+which fields were verified. If the form reports that saving them could not be
+confirmed, other profile fields may already have been saved. Update the existing
+Web App deployment to a new version, then check the sheet and try again.
 Set groups to the numbers `1` through `15`. Before deploying, add checkbox
 columns named exactly `役員`, `班長`, and `master` to `users` and check them
 for the appropriate members. These columns are required for profile and

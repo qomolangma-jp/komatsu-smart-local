@@ -64,3 +64,53 @@ test('local profile keeps selected labels in sync with radio and checkbox change
   category.listeners.change();
   assert.equal(labels[3].classes.has('is-selected'), false);
 });
+
+test('profile sends birthday and gender and rejects unverified saves', async () => {
+  let response = { status: 'success' };
+  let sent;
+  let modal;
+  const form = {
+    reportValidity: () => true,
+    querySelectorAll: () => [
+      { name: 'gender', type: 'radio', value: '女', checked: true },
+      { name: 'is_digital', type: 'radio', value: '1', checked: true }
+    ]
+  };
+  const elements = {
+    status: {}, submitBtn: {}, profileForm: form,
+    profileBirthYear: { value: '2000' },
+    profileBirthMonth: { value: '02' },
+    profileBirthDay: { value: '29' },
+    digitalGroup: { classList: { remove() {} } }
+  };
+  const context = vm.createContext({
+    window: { location: { hostname: 'localhost' } },
+    document: {
+      getElementById: id => elements[id],
+      querySelectorAll: () => [],
+      querySelector: () => ({ checked: true })
+    },
+    FamilySettings: { initDateSelects() {} },
+    liff: { getProfile: async () => ({ userId: 'user', displayName: 'name' }), getAccessToken: () => 'token' },
+    fetch: async (_url, options) => {
+      sent = JSON.parse(options.body);
+      return { json: async () => response };
+    }
+  });
+  const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
+  const script = html.match(/<script>\s*\/\/ ※ ご自身の公開URL[\s\S]*?<\/script>/)[0]
+    .replace(/^<script>/, '').replace(/<\/script>$/, '');
+  vm.runInContext(script, context);
+  context.window.location.hostname = 'example.test';
+  context.showModal = value => { modal = value; };
+
+  await context.submitData();
+  assert.equal(sent.birthday, '2000-02-29');
+  assert.equal(sent.gender, '女');
+  assert.equal(modal.title, '保存確認エラー');
+  assert.match(modal.message, /他の項目は保存されている可能性/);
+
+  response = { status: 'success', verified_fields: ['birthday', 'gender'] };
+  await context.submitData();
+  assert.equal(modal.title, '登録完了');
+});

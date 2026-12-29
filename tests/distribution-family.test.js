@@ -75,7 +75,8 @@ function user(id, group, last, digital, extra = {}) {
   const env = createEnvironment([user('a', '1', '山田', '1', { birthday: '1990/1/2', gender: '女' })]);
   assert.equal(env.context.getMemberSelf_('a').profile.birthday, '1990-01-02');
   assert.equal(env.context.getMemberSelf_('a').profile.gender, '女');
-  env.context.handleMemberProfileUpsert({ birthday: '2000-02-29', gender: '男' }, 'a');
+  const saved = env.context.handleMemberProfileUpsert({ birthday: '2000-02-29', gender: '男' }, 'a');
+  assert.deepEqual(Array.from(saved.verified_fields), ['birthday', 'gender']);
   assert.equal(env.context.getMemberSelf_('a').profile.birthday, '2000-02-29');
   assert.equal(env.context.getMemberSelf_('a').profile.gender, '男');
   assert.throws(() => env.context.handleMemberProfileUpsert({ birthday: '2025-02-29' }, 'a'), /正しく/);
@@ -89,6 +90,36 @@ function user(id, group, last, digital, extra = {}) {
   env.sheets.users.rows[0][memberHeaders.indexOf('birthday')] = 'missing';
   assert.throws(() => env.context.getMemberSelf_('a'), /missing column birthday/);
   assert.throws(() => env.context.handleMemberProfileUpsert({ birthday: '2000-01-01' }, 'a'), /missing column birthday/);
+}
+
+{
+  const env = createEnvironment();
+  const result = env.context.handleMemberProfileUpsert({
+    name_2nd: '山田', name_1st: '太郎', group: '1', is_digital: '1',
+    birthday: '2000-02-29', gender: '女'
+  }, 'new-user');
+  assert.deepEqual(Array.from(result.verified_fields), ['birthday', 'gender']);
+  assert.equal(env.context.getMemberSelf_('new-user').profile.birthday, '2000-02-29');
+  assert.equal(env.context.getMemberSelf_('new-user').profile.gender, '女');
+}
+
+{
+  const env = createEnvironment([user('a', '1', '山田', '1')]);
+  const getRange = env.sheets.users.getRange.bind(env.sheets.users);
+  let written = false;
+  env.sheets.users.getRange = (...args) => {
+    const range = getRange(...args);
+    const setValues = range.setValues.bind(range);
+    const getDisplayValues = range.getDisplayValues.bind(range);
+    range.setValues = values => { setValues(values); written = true; };
+    range.getDisplayValues = () => {
+      const values = getDisplayValues();
+      if (written) values[0][memberHeaders.indexOf('birthday')] = '';
+      return values;
+    };
+    return range;
+  };
+  assert.throws(() => env.context.handleMemberProfileUpsert({ birthday: '2000-02-29', gender: '女' }, 'a'), /保存を確認/);
 }
 
 {
